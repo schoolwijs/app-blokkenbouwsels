@@ -1,0 +1,234 @@
+// Test de gebouwde app in Chrome:
+//  1. schermafbeeldingen op de Schoolwijs-schermgroottes (beginscherm, de drie oefeningen,
+//     na controleren met automatisch meekijken, eindscherm) en controle dat niets moet scrollen;
+//  2. een volledige reeks met een nagebootste Schoolwijs-opdracht: elke oproep naar de SDK wordt
+//     gecontroleerd tegen schoolwijs.json;
+//  3. (met SDK_DIR=map met v1.js en v1/theme.css) de echte SDK buiten Schoolwijs (standalone).
+// Gebruik: npm run build && node tools/shoot.mjs [uitvoermap]
+import { chromium } from 'playwright-core';
+import { createServer } from 'node:http';
+import { readFile, mkdir } from 'node:fs/promises';
+import { join, extname } from 'node:path';
+
+const dir = join(import.meta.dirname, '..');
+const outDir = process.argv[2] || join(dir, 'shots');
+await mkdir(outDir, { recursive: true });
+const manifest = JSON.parse(await readFile(join(dir, 'dist/schoolwijs.json'), 'utf8'));
+const SDK_DIR = process.env.SDK_DIR;
+
+// kleine webserver: /app/* = dist, /_sdk/* = SDK (indien gegeven)
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const server = createServer(async (req, res) => {
+  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let file = null;
+  if (path.startsWith('/app/')) file = join(dir, 'dist', path.slice(5) || 'index.html');
+  else if (path === '/_sdk/v1/theme.css' && SDK_DIR) file = join(SDK_DIR, 'theme.css');
+  else if (path.startsWith('/_sdk/') && SDK_DIR) file = join(SDK_DIR, path.slice(6));
+  try {
+    if (!file) throw new Error('404');
+    const body = await readFile(file);
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
+    res.end(body);
+  } catch {
+    res.writeHead(404);
+    res.end();
+  }
+});
+await new Promise((r) => server.listen(0, r));
+const base = `http://localhost:${server.address().port}/app/index.html`;
+
+const sizes = { chromebook: [1366, 550], digibord: [1920, 870], ipad: [768, 870], ipadliggend: [1024, 610], gsm: [390, 670] };
+const only = process.env.SIZES ? process.env.SIZES.split(',') : Object.keys(sizes);
+const browser = await chromium.launch({
+  executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+});
+const errors = [];
+const watch = (page, name) => {
+  page.on('console', (m) => {
+    const t = m.text();
+    if (!['error', 'warning'].includes(m.type()) || t.includes('GL Driver') || t.includes('GPU stall')) return;
+    if (t.includes('Failed to load resource')) return; // zie 'response' hieronder
+    errors.push(`${name}: ${m.type()}: ${t}`);
+  });
+  page.on('pageerror', (e) => errors.push(`${name}: pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() < 400) return;
+    const path = new URL(r.url()).pathname;
+    // buiten Schoolwijs bestaat /_sdk/ niet; de lettertypes van de SDK hebben we lokaal niet
+    if ((!SDK_DIR && path.startsWith('/_sdk/')) || path.startsWith('/_sdk/v1/fonts/')) return;
+    errors.push(`${name}: ${r.status()} ${path}`);
+  });
+};
+const overflow = (page) => page.evaluate(() => {
+  const out = {};
+  for (const el of [document.documentElement, document.querySelector('.app'), ...document.querySelectorAll('.panel:not([hidden])')]) {
+    const d = el.scrollHeight - el.clientHeight;
+    if (d > 2) out[el.id || el.className || el.tagName] = d;
+    const dx = el.scrollWidth - el.clientWidth;
+    if (dx > 2) out[`${el.id || el.className || el.tagName} (breedte)`] = dx;
+  }
+  return out;
+});
+const noScroll = async (page, label) => {
+  const o = await overflow(page);
+  if (Object.keys(o).length) errors.push(`${label}: scroll nodig ${JSON.stringify(o)}`);
+};
+const currentType = (page) => page.evaluate(() => {
+  if (!document.querySelector('.stage-options').hidden) return 3;
+  return document.querySelector('.choices.three') ? 1 : 2;
+});
+async function answer(page, wrongFirst) {
+  const type = await currentType(page);
+  const sel = { 1: '.choices .tile', 2: '.choices .tile', 3: '.pick' }[type];
+  const n = (await page.$$(sel)).length;
+  await page.locator(sel).nth(wrongFirst ? n - 1 : 0).click();
+  await page.click('#btn-check');
+  return type;
+}
+
+// ---------- 1. schermafbeeldingen ----------
+for (const name of only) {
+  const [w, h] = sizes[name];
+  const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
+  watch(page, name);
+  await page.goto(base);
+  await page.waitForSelector('#start-panel:not([hidden])', { timeout: 5000 });
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: join(outDir, `${name}-0-start.png`) });
+  await noScroll(page, `${name} beginscherm`);
+  for (const type of [1, 2, 3]) {
+    await page.goto(`${base}?niveau=moeilijk&type=${type}`);
+    await page.waitForSelector('#q-panel:not([hidden])');
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: join(outDir, `${name}-type${type}.png`) });
+    await noScroll(page, `${name} type${type}`);
+    // zoek een fout antwoord: probeer opties tot de feedback 'bad' is
+    await answer(page, true);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(outDir, `${name}-type${type}-check.png`) });
+    await noScroll(page, `${name} type${type} na controle`);
+    const bad = await page.$('.feedback.bad');
+    if (bad) {
+      await page.waitForTimeout(2600); // automatisch meekijken
+      const look = await page.evaluate(() => !document.querySelector('#look-badge').hidden && !document.querySelector('#reset-view').hidden);
+      if (!look) errors.push(`${name} type${type}: kijkt niet automatisch mee na een fout`);
+      await page.screenshot({ path: join(outDir, `${name}-type${type}-look.png`) });
+    }
+  }
+  // eindscherm
+  await page.goto(`${base}?niveau=gemakkelijk&aantal=5`);
+  await page.waitForSelector('#q-panel:not([hidden])');
+  for (let i = 0; i < 20 && !(await page.$('#end-panel:not([hidden])')); i++) {
+    await answer(page, false);
+    await page.click('#btn-next');
+  }
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: join(outDir, `${name}-9-end.png`) });
+  await noScroll(page, `${name} eindscherm`);
+  await page.close();
+}
+
+// ---------- 1b. leesvoorkeur 'groot' (theme.css: 125%) ----------
+if (SDK_DIR) for (const name of ['chromebook', 'gsm', 'ipadliggend']) {
+  const [w, h] = sizes[name];
+  const page = await browser.newPage({ viewport: { width: w, height: h } });
+  watch(page, `${name}-groot`);
+  for (const type of [1, 2, 3]) {
+    await page.goto(`${base}?niveau=moeilijk&type=${type}`);
+    await page.waitForSelector('#q-panel:not([hidden])', { timeout: 6000 });
+    await page.evaluate(() => document.documentElement.setAttribute('data-sw-reading', 'large'));
+    await answer(page, true);
+    await page.waitForTimeout(400);
+    await noScroll(page, `${name} groot type${type} na controle`);
+    await page.screenshot({ path: join(outDir, `groot-${name}-type${type}.png`) });
+  }
+  await page.close();
+}
+
+// ---------- 2. reeks met een nagebootste Schoolwijs-opdracht ----------
+async function series(settings, label) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 550 } });
+  watch(page, label);
+  await page.addInitScript((settings) => {
+    window.__calls = [];
+    const log = (name, arg) => { window.__calls.push({ name, arg: arg === undefined ? null : JSON.parse(JSON.stringify(arg)) }); };
+    const sess = {
+      context: { mode: 'learner', assignment: { id: 'x', goals: [], dueAt: null }, settings, preferences: {} },
+      ready: () => log('ready'),
+      progress: (done, total) => log('progress', { done, total }),
+      evidence: {
+        answer: async (a) => { log('answer', a); return { reward: { xp: 0 } }; },
+        milestone: async (id) => { log('milestone', id); return { reward: { xp: 0 }, first: true }; },
+        complete: async (c) => { log('complete', c); return { reward: { xp: 0 } }; },
+      },
+    };
+    Object.defineProperty(window, 'Schoolwijs', { value: { connect: async () => sess }, configurable: false });
+  }, settings);
+  await page.goto(base);
+  await page.waitForSelector('#q-panel:not([hidden])', { timeout: 5000 });
+  const types = [];
+  let questions = 0;
+  for (; questions < 80 && !(await page.$('#end-panel:not([hidden])')); questions++) {
+    types.push(await answer(page, questions % 3 === 0));
+    await page.waitForTimeout(80);
+    await page.click('#btn-next');
+  }
+  await page.waitForTimeout(300);
+  const calls = await page.evaluate(() => window.__calls);
+  const by = (n) => calls.filter((c) => c.name === n);
+  const answers = by('answer');
+  const check = (cond, msg) => { if (!cond) errors.push(`${label}: ${msg}`); };
+  check(by('ready').length === 1, `ready ${by('ready').length} keer`);
+  check(answers.length === questions, `${answers.length} antwoorden voor ${questions} vragen`);
+  check(by('complete').length === 1, `complete ${by('complete').length} keer`);
+  check(calls[calls.length - 1].name === 'complete', 'complete is niet de laatste oproep');
+  const right = answers.filter((a) => a.arg.correct).length;
+  const c = by('complete')[0]?.arg;
+  check(c && c.score === right && c.max === answers.length, `complete ${JSON.stringify(c)} terwijl ${right}/${answers.length} juist`);
+  check(answers.length >= settings.aantal, `minder vragen (${answers.length}) dan ingesteld (${settings.aantal})`);
+  for (const { arg: a } of answers) {
+    check(typeof a.correct === 'boolean' && a.score === undefined, `correct/score fout: ${JSON.stringify(a)}`);
+    check(a.item && a.item.length <= 64, `item ${a.item}`);
+    check(a.skills.every((s) => manifest.skills[s]), `onbekende skill ${a.skills}`);
+    check(!a.errorType || manifest.errorTypes[a.errorType], `onbekend errorType ${a.errorType}`);
+    check(a.correct || a.errorType, `fout antwoord zonder errorType: ${a.item}`);
+    check((a.response || '').length <= 200 && (a.expected || '').length <= 200, 'tekst te lang');
+    check(typeof a.ms === 'number', 'geen ms');
+  }
+  for (const m of by('milestone')) check(manifest.milestones[m.arg], `onbekende mijlpaal ${m.arg}`);
+  const prog = by('progress');
+  check(prog.length === answers.length && prog.every((p) => p.arg.done <= p.arg.total), `progress ${JSON.stringify(prog.map((p) => p.arg))}`);
+  // types wisselen af: nooit twee keer na elkaar hetzelfde nieuwe type (herhalingen tellen niet)
+  const firstRound = types.slice(0, settings.aantal);
+  console.log(`${label}: ${answers.length} vragen, ${right} juist, types ${types.join('')}, ` +
+    `fouttypes ${JSON.stringify(answers.filter((a) => !a.arg.correct).map((a) => a.arg.errorType))}, ` +
+    `mijlpalen ${JSON.stringify(by('milestone').map((m) => m.arg))}, niveau-check ${answers.every((a) => a.arg.item)} `);
+  check(new Set(firstRound).size === 3, `niet alle drie de types: ${firstRound.join('')}`);
+  await page.screenshot({ path: join(outDir, `${label}-end.png`) });
+  await page.close();
+}
+await series({ niveau: 'moeilijk', aantal: 6 }, 'opdracht-moeilijk');
+await series({ niveau: 'gemakkelijk', aantal: 10 }, 'opdracht-gemakkelijk');
+
+// ---------- 3. echte SDK, buiten Schoolwijs ----------
+if (SDK_DIR) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 550 } });
+  watch(page, 'sdk-standalone');
+  const log = [];
+  page.on('console', (m) => log.push(m.text()));
+  await page.goto(base);
+  await page.waitForSelector('#start-panel:not([hidden])', { timeout: 6000 });
+  const mode = await page.evaluate(async () => (await window.Schoolwijs.connect()).context.mode);
+  await page.click('.level >> nth=1');
+  await answer(page, false);
+  await page.waitForTimeout(300);
+  console.log(`sdk-standalone: modus ${mode}, console: ${log.filter((l) => /answer|evidence/i.test(l)).slice(0, 2).join(' | ') || '(geen evidence-log)'}`);
+  await page.screenshot({ path: join(outDir, 'sdk-standalone.png') });
+  await page.close();
+}
+
+await browser.close();
+server.close();
+console.log(errors.length ? errors.join('\n') : 'geen fouten');
+process.exit(errors.length ? 1 : 0);

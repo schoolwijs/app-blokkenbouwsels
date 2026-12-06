@@ -309,6 +309,7 @@ export class BlokScene {
     this.homePos = v3(cameraPosition(fit.center, fit.radius, view.theta, view.phi));
     this.home = { theta: view.theta, phi: view.phi };
     this.resetView(true);
+    this.dirty = true;
   }
 
   // Kijkdoel en beeldhoek zodat alle kaderpunten net in beeld passen (marge 6%).
@@ -345,6 +346,7 @@ export class BlokScene {
   }
 
   setArrowStates(states) {
+    this.dirty = true;
     for (const k of VIEW_KEYS) if (this.arrows[k].state !== 'hidden') this.arrows[k].state = states[k] || 'dim';
   }
 
@@ -359,6 +361,7 @@ export class BlokScene {
     const w = this.host.clientWidth, h = this.host.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    this.dirty = true;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.look) this.placeCamera(this.cur.theta, this.cur.phi);
@@ -417,6 +420,7 @@ export class BlokScene {
   }
 
   setMood(mood, seconds) {
+    this.dirty = true;
     this.mood = mood;
     this.moodUntil = performance.now() / 1000 + seconds;
     for (const f of this.faces) f.material = faceMat(mood);
@@ -471,6 +475,7 @@ export class BlokScene {
   }
 
   setHover(key) {
+    if (key !== this.hover) this.dirty = true;
     this.hover = key;
     this.renderer.domElement.style.cursor = key || this.opts.onTap ? 'pointer' : 'default';
   }
@@ -483,16 +488,24 @@ export class BlokScene {
     this.opts.onTap?.();
   }
 
+  // Tekent enkel als er iets verandert (animatie, knipoog, pijl die overgaat),
+  // en pulserende pijlen hoogstens 30 keer per seconde: zuinig voor Chromebooks.
   tick(t) {
     const dt = Math.min(0.1, t - (this.lastT ?? t));
     this.lastT = t;
     if (!this.host.offsetWidth) return;
     const lerpK = 1 - Math.exp(-dt * 12);
-    if (this.anims.length) this.anims = this.anims.filter((a) => a(t) !== false);
+    let dirty = this.dirty;
+    this.dirty = false;
+    if (this.anims.length) {
+      this.anims = this.anims.filter((a) => a(t) !== false);
+      dirty = true;
+    }
 
     if (this.mood && t > this.moodUntil) {
       this.mood = null;
       for (const f of this.faces) f.material = faceMat('normal');
+      dirty = true;
     }
     if (!this.mood) {
       for (const f of this.faces) {
@@ -501,13 +514,16 @@ export class BlokScene {
           f.material = faceMat('blink');
           u.blinkUntil = t + 0.14;
           u.nextBlink = t + 2.5 + Math.random() * 5;
+          dirty = true;
         } else if (u.blinkUntil && t > u.blinkUntil) {
           f.material = faceMat('normal');
           u.blinkUntil = 0;
+          dirty = true;
         }
       }
     }
 
+    let pulsing = false;
     for (const k of VIEW_KEYS) {
       const a = this.arrows[k];
       let st = a.state;
@@ -522,7 +538,9 @@ export class BlokScene {
       else if (st === 'bad') { s = 0.95; o = 0.5; }
       else if (st === 'hidden') { o = 0; }
       if (this.look) o = 0;
-      if (a.snap) { a.s = s; a.o = o; a.snap = false; }
+      if (a.snap) { a.s = s; a.o = o; a.snap = false; dirty = true; }
+      if (Math.abs(s - a.s) > 2e-3 || Math.abs(o - a.o) > 2e-3) dirty = true;
+      if (o > 0 && (st === 'focus' || st === 'selected' || st === 'good')) pulsing = true;
       a.s += (s - a.s) * lerpK;
       a.o += (o - a.o) * lerpK;
       a.pose.scale.setScalar(a.s);
@@ -534,8 +552,13 @@ export class BlokScene {
 
     // tijdens 'kijk mee' geen schaduwen: die lijken anders extra vakjes
     const sh = this.sun.shadow;
-    sh.intensity += ((this.look ? 0 : 0.55) - sh.intensity) * lerpK;
+    const shGoal = this.look ? 0 : 0.55;
+    if (Math.abs(shGoal - sh.intensity) > 2e-3) dirty = true;
+    sh.intensity += (shGoal - sh.intensity) * lerpK;
 
+    if (!dirty && pulsing && t - (this.lastRender ?? 0) > 1 / 30) dirty = true;
+    if (!dirty) return;
+    this.lastRender = t;
     this.renderer.render(this.scene, this.camera);
   }
 }

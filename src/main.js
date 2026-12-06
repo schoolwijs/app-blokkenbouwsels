@@ -1,0 +1,486 @@
+import {
+  VIEW, VIEW_KEYS, NEUTRAL_FILL, view, sideHeights, hasHiddenTower, describeHeights, pick, shuffle,
+} from './model.js';
+import {
+  LEVELS, BUILD, SKILL, errorType, answerText, expectedText, buildQ2,
+} from './questions.js';
+import { BlokScene } from './scene.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+const els = {
+  play: $('.play'),
+  stage: $('.stage'),
+  stageMain: $('.stage-main'),
+  stageOptions: $('.stage-options'),
+  sceneMain: $('#scene-main'),
+  opts: $$('.opt'),
+  startPanel: $('#start-panel'),
+  qPanel: $('#q-panel'),
+  endPanel: $('#end-panel'),
+  levels: $$('.level'),
+  counter: $('#counter'),
+  qText: $('#q-text'),
+  qFigure: $('#q-figure'),
+  qBody: $('#q-body'),
+  feedback: $('#feedback'),
+  btnCheck: $('#btn-check'),
+  btnNext: $('#btn-next'),
+  reset: $('#reset-view'),
+  lookBadge: $('#look-badge'),
+  endTitle: $('#end-title'),
+  endScore: $('#end-score'),
+  endExtra: $('#end-extra'),
+};
+
+// Mogelijke afbreekpunten (zacht afbreekstreepje) voor smalle knoppen met grote letters.
+const SPLIT = {
+  voor: 'voor\u00ADaanzicht', boven: 'boven\u00ADaanzicht',
+  links: 'linker\u00ADzij\u00ADaanzicht', rechts: 'rechter\u00ADzij\u00ADaanzicht',
+};
+const PRAISE = ['Super!', 'Knap gedaan!', 'Helemaal juist!', 'Goed gezien!', 'Top!'];
+const MILESTONES = {
+  'vier-aanzichten': 'Alle vier de aanzichten juist',
+  'verstopte-toren': 'Een verstopte toren gevonden',
+  foutloos: 'Een hele reeks zonder fouten',
+  'foutloos-moeilijk': 'Een hele reeks moeilijk zonder fouten',
+};
+const AUTO_LOOK_MS = 900;
+
+// ---------- Schoolwijs ----------
+let sw = null;
+const sent = [];
+// Een fout in de SDK mag de oefening niet stoppen.
+const send = (call) => { if (call) sent.push(call.catch((e) => console.warn(e?.message || e))); };
+
+// ---------- tekenhulpjes ----------
+function gridSVG(g, fill, cls = '') {
+  const s = 30, pad = 5, W = s * 3 + pad * 2;
+  let cells = '';
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    const on = g[r * 3 + c] === '1';
+    const x = pad + c * s, y = pad + r * s;
+    cells += `<rect x="${x}" y="${y}" width="${s}" height="${s}" fill="${on ? fill : '#fff'}" stroke="#2f3b37" stroke-width="1.3"/>`;
+    if (on) cells += `<rect x="${x + 4}" y="${y + 4}" width="${s - 14}" height="5" rx="2.5" fill="#fff" opacity=".45"/>`;
+  }
+  const rows = [0, 1, 2].map((r) => [0, 1, 2].map((c) => (g[r * 3 + c] === '1' ? 'vol' : 'leeg')).join(' ')).join(', ');
+  return `<svg class="grid ${cls}" viewBox="0 0 ${W} ${W + 7}" role="img" aria-label="Rooster, rij per rij van boven: ${rows}">
+    ${cells}
+    <rect x="${pad}" y="${pad}" width="${s * 3}" height="${s * 3}" rx="2" fill="none" stroke="#2f3b37" stroke-width="3.4"/>
+    <rect x="${pad - 1.5}" y="${pad + s * 3 + 1}" width="${s * 3 + 3}" height="5" rx="2.5" fill="#2f3b37"/>
+  </svg>`;
+}
+
+const kw = (key, text = VIEW[key].naam) =>
+  `<mark class="kw" style="--kw:${VIEW[key].kleur};--kw-ink:${VIEW[key].inkt}">${text}</mark>`;
+const arrowName = (key) => `de pijl ${kw(key, `‘${VIEW[key].pijl}’`)}`;
+
+function howToLook(f, key) {
+  if (key === 'boven') {
+    return `Kijk langs ${arrowName(key)}: je ziet elk vakje met een blokje. Onderaan de tekening is de voorkant.`;
+  }
+  let s = `Kijk langs ${arrowName(key)}: van links naar rechts ${describeHeights(sideHeights(f, key))}.`;
+  if (hasHiddenTower(f, key)) s += ' Een hogere toren achteraan zie je ook!';
+  return s;
+}
+
+// ---------- scènes ----------
+let mainScene = null;
+let optScenes = [];
+
+function onLookChange(key) {
+  if (key) {
+    els.lookBadge.hidden = false;
+    els.lookBadge.style.setProperty('--kw', VIEW[key].kleur);
+    els.lookBadge.innerHTML = `Zo zie je het ${kw(key)}`;
+    els.reset.hidden = false;
+  } else if (![mainScene, ...optScenes].some((s) => s?.look)) {
+    els.lookBadge.hidden = true;
+    els.reset.hidden = true;
+  }
+}
+
+function initScenes() {
+  try {
+    mainScene = new BlokScene(els.sceneMain, { onArrow: onArrowTap, onLookChange });
+    optScenes = els.opts.map((opt, i) => new BlokScene($('.scene', opt), { onTap: () => selectOption(i), onLookChange }));
+    return true;
+  } catch (err) {
+    console.error(err);
+    els.stage.insertAdjacentHTML('beforeend', '<p class="no-webgl">Dit toestel kan helaas geen 3D tonen.</p>');
+    return false;
+  }
+}
+
+function showStage(options) {
+  els.stageMain.hidden = options;
+  els.stageOptions.hidden = !options;
+  els.play.classList.toggle('wide-stage', options);
+}
+
+function showPanel(which) {
+  els.startPanel.hidden = which !== 'start';
+  els.qPanel.hidden = which !== 'question';
+  els.endPanel.hidden = which !== 'end';
+}
+
+// Een vraag die terugkomt: zelfde bouwsel, maar de antwoorden in een andere volgorde.
+function reshuffle(q) {
+  if (q.type === 1) return { ...q, options: shuffle(q.options) };
+  if (q.type === 3) {
+    const options = shuffle(q.options).map((o, i) => ({ ...o, letter: 'ABC'[i] }));
+    return { ...q, options };
+  }
+  return q;
+}
+
+// ---------- reeks ----------
+let S = null; // reeks
+let Q = null; // huidige vraag
+let lookTimer = null;
+const params = new URLSearchParams(location.search);
+// Testparameters (?niveau=, ?aantal=, ?type=) werken enkel buiten Schoolwijs.
+const testing = () => !sw || sw.context?.mode === 'standalone';
+
+function startSeries(level, total) {
+  const lv = LEVELS[level];
+  S = {
+    level, lv, total, done: 0, right: 0, again: [], bag: [], lastType: null,
+    keysRight: new Set(), reached: new Set(), allRight: true,
+  };
+  ask();
+}
+
+function nextType() {
+  const forced = +params.get('type');
+  if (testing() && [1, 2, 3].includes(forced)) return forced;
+  // Willekeurige volgorde per drietal, maar nooit twee keer na elkaar hetzelfde type.
+  if (!S.bag.some((t) => t !== S.lastType)) S.bag.push(...shuffle([1, 2, 3]));
+  return S.bag.splice(S.bag.findIndex((t) => t !== S.lastType), 1)[0];
+}
+
+// Een foute vraag komt terug na een drietal andere (na de laatste vraag meteen),
+// maar niet vlak na een vraag van hetzelfde type, tenzij er niets anders meer is.
+function takeAgain() {
+  const end = S.done >= S.total;
+  const ready = S.again.filter((a) => end || a.turn <= S.done);
+  const a = ready.find((r) => r.q.type !== S.lastType) || (end ? ready[0] : null);
+  if (a) S.again.splice(S.again.indexOf(a), 1);
+  return a || null;
+}
+
+function ask() {
+  clearTimeout(lookTimer);
+  const due = takeAgain();
+  const q = due ? reshuffle(due.q) : BUILD[nextType()](S.lv);
+  S.lastType = q.type;
+  Q = { q, sel: null, checked: false, shownAt: Date.now(), retries: due ? due.retries + 1 : 0 };
+  render();
+}
+
+function render() {
+  const { q } = Q;
+  showPanel('question');
+  showStage(q.type === 3);
+  els.counter.textContent = S.done < S.total
+    ? `Vraag ${S.done + 1} van ${S.total} · ${S.lv.naam}`
+    : `Nog eens: een vraag die je fout had · ${S.lv.naam}`;
+  els.feedback.className = 'feedback';
+  els.feedback.innerHTML = '';
+  els.qFigure.innerHTML = '';
+  els.qPanel.classList.remove('checked');
+  els.btnCheck.hidden = false;
+  els.btnCheck.disabled = true;
+  els.btnNext.hidden = true;
+  els.lookBadge.hidden = true;
+  els.reset.hidden = true;
+  if (q.type === 1) renderQ1(q);
+  else if (q.type === 2) renderQ2(q);
+  else renderQ3(q);
+}
+
+function renderQ1(q) {
+  els.qText.innerHTML = `Wat is het ${kw(q.key)} van dit blokkenbouwsel? Duid aan.`;
+  els.qBody.innerHTML = `<div class="choices three" role="group" aria-label="Kies een tekening">
+    ${q.options.map((o, i) => `<button class="tile" type="button" data-i="${i}" aria-pressed="false" aria-label="Tekening ${'ABC'[i]}">${gridSVG(o.g, q.color.vlak)}</button>`).join('')}
+  </div>`;
+  $$('.tile', els.qBody).forEach((b) => b.addEventListener('click', () => select1(+b.dataset.i)));
+  mainScene.clickable = false;
+  mainScene.show({
+    f: q.f, color: q.color, view: q.cam, layout: q.cam.per[0],
+    arrows: Object.fromEntries(VIEW_KEYS.map((k) => [k, k === q.key ? 'focus' : 'dim'])),
+  });
+}
+
+function select1(i) {
+  if (Q.checked) return;
+  Q.sel = i;
+  $$('.tile', els.qBody).forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.i === i)));
+  els.btnCheck.disabled = false;
+}
+
+function renderQ2(q) {
+  els.qText.innerHTML = 'Welk aanzicht van het blokkenbouwsel zie je hier?';
+  els.qFigure.innerHTML = gridSVG(q.given, q.color.vlak);
+  els.qBody.innerHTML = `<p class="sub">Tik op de juiste pijl, of kies hieronder.</p>
+    <div class="choices words" role="group" aria-label="Kies een aanzicht">
+      ${VIEW_KEYS.map((k) => `<button class="tile word" type="button" data-k="${k}" aria-pressed="false"><span><span class="chip" style="--c:${VIEW[k].kleur}"></span>${SPLIT[k]}</span></button>`).join('')}
+    </div>`;
+  $$('.tile', els.qBody).forEach((b) => b.addEventListener('click', () => select2(b.dataset.k)));
+  mainScene.clickable = true;
+  mainScene.show({
+    f: q.f, color: q.color, view: q.cam, layout: q.cam.per[0],
+    arrows: { voor: 'normal', boven: 'normal', links: 'normal', rechts: 'normal' },
+  });
+}
+
+function onArrowTap(key) {
+  if (Q?.q.type === 2 && !Q.checked) select2(key);
+}
+
+function select2(key) {
+  if (Q.checked) return;
+  Q.sel = key;
+  $$('.tile', els.qBody).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === key)));
+  mainScene.setArrowStates(Object.fromEntries(VIEW_KEYS.map((k) => [k, k === key ? 'selected' : 'normal'])));
+  els.btnCheck.disabled = false;
+}
+
+function renderQ3(q) {
+  els.qText.innerHTML = `Dit is het ${kw(q.key)}. Welk blokkenbouwsel hoort erbij?`;
+  els.qFigure.innerHTML = gridSVG(q.given, NEUTRAL_FILL);
+  els.qBody.innerHTML = '<p class="sub">Kijk goed naar de drie blokkenbouwsels. Kies A, B of C.</p>';
+  els.opts.forEach((opt, i) => {
+    const o = q.options[i];
+    opt.className = 'opt';
+    const pickBtn = $('.pick', opt);
+    pickBtn.setAttribute('aria-pressed', 'false');
+    pickBtn.textContent = o.letter;
+    $('.scene', opt).setAttribute('aria-label', `Blokkenbouwsel ${o.letter}`);
+    optScenes[i].clickable = false;
+    optScenes[i].show({ f: o.f, color: o.color, view: q.cam, layout: o.layout, arrows: { [q.key]: 'focus' } });
+  });
+}
+
+function selectOption(i) {
+  if (Q?.q.type !== 3 || Q.checked) return;
+  Q.sel = i;
+  els.opts.forEach((opt, j) => {
+    opt.classList.toggle('selected', i === j);
+    $('.pick', opt).setAttribute('aria-pressed', String(i === j));
+  });
+  els.btnCheck.disabled = false;
+}
+
+function showFeedback(good, html) {
+  els.qPanel.classList.add('checked');
+  els.feedback.className = `feedback show ${good ? 'good' : 'bad'}`;
+  els.feedback.innerHTML = html;
+}
+
+function lookAlong(key) {
+  const scenes = Q.q.type === 3 ? optScenes : [mainScene];
+  scenes.forEach((s) => s.flyTo(key));
+}
+
+function check() {
+  if (Q.sel == null || Q.checked) return;
+  Q.checked = true;
+  const { q, sel } = Q;
+  let good = false;
+
+  if (q.type === 1) {
+    const chosen = q.options[sel];
+    good = chosen.why === 'juist';
+    $$('.tile', els.qBody).forEach((b) => {
+      const o = q.options[+b.dataset.i];
+      b.disabled = true;
+      if (o.why === 'juist') b.classList.add('good');
+      else if (+b.dataset.i === sel) b.classList.add('bad');
+    });
+    if (good) {
+      showFeedback(true, `<p><strong>${pick(PRAISE)}</strong> Langs ${arrowName(q.key)} zie je precies deze tekening.</p>`);
+    } else {
+      const why = {
+        ander: () => `Dat is het ${kw(chosen.k)}: dat zie je langs ${arrowName(chosen.k)}.`,
+        spiegel: () => 'Die tekening is gespiegeld: links en rechts zijn omgewisseld.',
+        verstopt: () => 'In die tekening ontbreekt de hogere toren die achteraan staat.',
+        blokje: () => (q.key === 'boven' ? 'In die tekening is één vakje anders.' : 'Tel nog eens: in die tekening is één toren te hoog of te laag.'),
+      }[chosen.why]();
+      showFeedback(false, `<p><strong>Oei, bijna!</strong> ${why}</p><p>${howToLook(q.f, q.key)}</p>`);
+    }
+    good ? mainScene.celebrate() : mainScene.oops();
+  }
+
+  if (q.type === 2) {
+    good = sel === q.key;
+    $$('.tile', els.qBody).forEach((b) => {
+      b.disabled = true;
+      if (b.dataset.k === q.key) b.classList.add('good');
+      else if (b.dataset.k === sel) b.classList.add('bad');
+    });
+    mainScene.clickable = false;
+    mainScene.setArrowStates(Object.fromEntries(VIEW_KEYS.map((k) => [k, k === q.key ? 'good' : k === sel ? 'bad' : 'dim'])));
+    if (good) {
+      showFeedback(true, `<p><strong>${pick(PRAISE)}</strong> Dit is het ${kw(q.key)}: je kijkt langs ${arrowName(q.key)}.</p>`);
+    } else {
+      showFeedback(false, `<div class="fb-row">${gridSVG(view(q.f, sel), q.color.vlak, 'mini')}
+          <p><strong>Oei!</strong> Langs ${arrowName(sel)} zie je dít.</p></div>
+        <p>Het is het ${kw(q.key)}. ${howToLook(q.f, q.key)}</p>`);
+    }
+    good ? mainScene.celebrate() : mainScene.oops();
+  }
+
+  if (q.type === 3) {
+    const chosen = q.options[sel];
+    const right = q.options.find((o) => o.correct);
+    good = chosen.correct;
+    els.opts.forEach((opt, i) => {
+      opt.classList.remove('selected');
+      if (q.options[i].correct) opt.classList.add('good');
+      else if (i === sel) opt.classList.add('bad');
+    });
+    if (good) {
+      showFeedback(true, `<p><strong>${pick(PRAISE)}</strong> Langs ${arrowName(q.key)} zie je bij bouwsel ${right.letter} precies deze tekening.</p>`);
+    } else {
+      showFeedback(false, `<div class="fb-row">${gridSVG(view(chosen.f, q.key), chosen.color.vlak, 'mini')}
+          <p><strong>Oei!</strong> Het ${kw(q.key)} van bouwsel ${chosen.letter} ziet er zo uit.</p></div>
+        <p>Bouwsel ${right.letter} past wel. ${howToLook(right.f, q.key)}</p>`);
+    }
+    q.options.forEach((o, i) => {
+      if (o.correct) optScenes[i].celebrate();
+      else if (i === sel) optScenes[i].oops();
+    });
+  }
+
+  record(good);
+  // Fout: kijk automatisch mee langs de juiste pijl.
+  if (!good) lookTimer = setTimeout(() => lookAlong(q.key), AUTO_LOOK_MS);
+
+  els.btnCheck.hidden = true;
+  els.btnNext.hidden = false;
+  els.btnNext.textContent = moreToCome() ? 'Volgende ›' : 'Bekijk je resultaat';
+  els.btnNext.focus({ preventScroll: true });
+}
+
+function milestone(id) {
+  if (S.reached.has(id)) return;
+  S.reached.add(id);
+  send(sw?.evidence.milestone(id));
+  els.feedback.insertAdjacentHTML('beforeend', `<p class="ms"><span aria-hidden="true">★</span> Mijlpaal: ${MILESTONES[id]}!</p>`);
+}
+
+function record(good) {
+  const { q, sel } = Q;
+  S.done += 1;
+  if (good) S.right += 1;
+  else S.allRight = false;
+
+  const input = {
+    item: q.item,
+    skills: [SKILL[q.key]],
+    correct: good,
+    response: answerText(q, sel),
+    expected: expectedText(q),
+    ms: Date.now() - Q.shownAt,
+  };
+  if (!good) input.errorType = errorType(q, sel);
+  send(sw?.evidence.answer(input));
+
+  // Fout: komt één keer terug, na een drietal andere vragen.
+  if (!good && Q.retries === 0) {
+    S.again.push({ q, turn: S.done + 3, retries: Q.retries });
+    S.again.sort((a, b) => a.turn - b.turn);
+  }
+  sw?.progress(S.done, S.done < S.total ? S.total : S.done + S.again.length);
+
+  if (good) {
+    S.keysRight.add(q.key);
+    if (S.keysRight.size === VIEW_KEYS.length) milestone('vier-aanzichten');
+    if (q.hidden) milestone('verstopte-toren');
+  }
+}
+
+const moreToCome = () => S.done < S.total || S.again.length > 0;
+
+async function next() {
+  clearTimeout(lookTimer);
+  if (moreToCome()) return ask();
+  // einde van de reeks
+  if (S.allRight) {
+    milestone('foutloos');
+    if (S.level === 'moeilijk') milestone('foutloos-moeilijk');
+  }
+  showEnd();
+  await Promise.all(sent);
+  send(sw?.evidence.complete({ score: S.right, max: S.done }));
+}
+
+// ---------- begin- en eindscherm ----------
+function showHero() {
+  showStage(false);
+  const q = buildQ2(LEVELS.gemakkelijk);
+  mainScene.clickable = false;
+  mainScene.show({
+    f: q.f, color: pick([{ blok: '#ffb3c6' }, { blok: '#a8ebd1' }, { blok: '#cfbcff' }]), view: q.cam, layout: q.cam.per[0],
+    arrows: { voor: 'normal', boven: 'normal', links: 'normal', rechts: 'normal' },
+  });
+  setTimeout(() => mainScene.celebrate(), 500);
+}
+
+function showStart() {
+  showPanel('start');
+  showHero();
+  els.lookBadge.hidden = true;
+  els.reset.hidden = true;
+}
+
+function showEnd() {
+  showPanel('end');
+  showHero();
+  els.lookBadge.hidden = true;
+  els.reset.hidden = true;
+  const part = S.right / Math.max(1, S.done);
+  els.endTitle.textContent = part >= 0.8 ? 'Super gedaan!' : part >= 0.5 ? 'Goed gewerkt!' : 'Goed geoefend!';
+  els.endScore.textContent = `Je had ${S.right} van de ${S.done} vragen juist.`;
+  const ms = [...S.reached].map((id) => `<li><span aria-hidden="true">★</span> ${MILESTONES[id]}</li>`).join('');
+  els.endExtra.innerHTML = ms ? `<p>Mijlpalen in deze reeks:</p><ul class="ms-list">${ms}</ul>` : '';
+}
+
+// ---------- start ----------
+els.btnCheck.addEventListener('click', check);
+els.btnNext.addEventListener('click', next);
+els.reset.addEventListener('click', () => {
+  clearTimeout(lookTimer);
+  (Q?.q.type === 3 ? optScenes : [mainScene]).forEach((s) => s.resetView());
+});
+els.opts.forEach((opt, i) => $('.pick', opt).addEventListener('click', () => selectOption(i)));
+els.levels.forEach((b) => b.addEventListener('click', () => startSeries(b.dataset.level, total)));
+
+let total = 10;
+async function boot() {
+  try {
+    sw = window.Schoolwijs ? await window.Schoolwijs.connect() : null;
+  } catch (e) {
+    console.warn(e?.message || e);
+    sw = null;
+  }
+  const ctx = sw?.context;
+  const settings = ctx?.settings ?? {};
+  total = Math.max(5, Math.min(30, Math.round(+settings.aantal || 10)));
+  if (testing()) total = Math.max(5, Math.min(30, +params.get('aantal') || total));
+  if (!initScenes()) { sw?.ready(); return; }
+
+  const forcedLevel = testing() && LEVELS[params.get('niveau')] ? params.get('niveau') : null;
+  if (ctx?.assignment) {
+    // De leerkracht koos het niveau en het aantal: meteen beginnen.
+    startSeries(LEVELS[settings.niveau] ? settings.niveau : 'gemakkelijk', total);
+  } else if (forcedLevel) {
+    startSeries(forcedLevel, total);
+  } else {
+    showStart();
+  }
+  sw?.ready();
+}
+boot();

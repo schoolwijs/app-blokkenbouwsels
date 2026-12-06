@@ -72,6 +72,22 @@ export function hasHiddenTower(f, key) {
   return false;
 }
 
+// Het aanzicht als je enkel naar de voorste toren van elke kolom kijkt en de hogere
+// torens erachter vergeet: de typische fout bij een verstopte toren.
+export function frontOnlyView(f, key) {
+  if (key === 'boven') return view(f, key);
+  const hs = [];
+  for (let c = 0; c < N; c++) {
+    let h = 0;
+    for (let d = 0; d < N; d++) {
+      const [x, z] = cellFor(key, c, d);
+      if (at(f, x, z) > 0) { h = at(f, x, z); break; }
+    }
+    hs.push(h);
+  }
+  return gridFromHeights(hs);
+}
+
 const gridFromHeights = (hs) => {
   let s = '';
   for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) s += N - 1 - r < hs[c] ? '1' : '0';

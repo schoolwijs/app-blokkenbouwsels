@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "blokkenbouwsels",
+  "title": "Blokkenbouwsels",
+  "summary": "Bekijk vrolijke blokkenbouwsels in 3D en zoek het vooraanzicht, bovenaanzicht en de zijaanzichten.",
+  "description": "Drie soorten oefeningen wisselen elkaar af: kies het juiste aanzicht bij een bouwsel, zeg welk aanzicht een tekening is, en zoek het bouwsel bij een aanzicht. Bij een fout kijkt de camera automatisch mee langs de juiste pijl. Gemakkelijk: torens tot 2 hoog. Gemiddeld: tot 3 hoog. Moeilijk: tot 3 hoog, met verstopte torens.",
+  "cover": "cover.svg",
+  "languages": ["nl"],
+  "grades": ["4", "5"],
+  "subjects": ["wiskunde"],
+  "duration": "10 min",
+  "modes": ["learner", "classroom"],
+  "skills": {
+    "vooraanzicht": { "label": "Vooraanzicht", "goals": [] },
+    "bovenaanzicht": { "label": "Bovenaanzicht", "goals": [] },
+    "zijaanzicht": { "label": "Linker- en rechterzijaanzicht", "goals": [] }
+  },
+  "errorTypes": {
+    "links-rechts": "Links en rechts verwisseld",
+    "ander-aanzicht": "Een ander aanzicht gekozen",
+    "verstopte-toren": "Hogere toren achteraan vergeten",
+    "telfout": "Een toren of vakje verkeerd geteld"
+  },
+  "milestones": {
+    "vier-aanzichten": "Alle vier de aanzichten juist",
+    "verstopte-toren": "Een verstopte toren gevonden",
+    "foutloos": "Een hele reeks zonder fouten",
+    "foutloos-moeilijk": "Een hele reeks moeilijk zonder fouten"
+  },
+  "settings": {
+    "niveau": {
+      "type": "choice",
+      "label": "Niveau",
+      "options": [
+        { "value": "gemakkelijk", "label": "Gemakkelijk: torens tot 2 hoog" },
+        { "value": "gemiddeld", "label": "Gemiddeld: torens tot 3 hoog" },
+        { "value": "moeilijk", "label": "Moeilijk: tot 3 hoog, met verstopte torens" }
+      ],
+      "default": "gemakkelijk"
+    },
+    "aantal": { "type": "integer", "label": "Aantal oefeningen", "min": 5, "max": 30, "default": 10 }
+  }
+}
