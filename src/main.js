@@ -28,6 +28,7 @@ const els = {
   btnCheck: $('#btn-check'),
   btnNext: $('#btn-next'),
   reset: $('#reset-view'),
+  dragTip: $('#drag-tip'),
   lookBadge: $('#look-badge'),
   endTitle: $('#end-title'),
   endScore: $('#end-score'),
@@ -89,22 +90,29 @@ function howToLook(f, key) {
 let mainScene = null;
 let optScenes = [];
 
-function onLookChange(key) {
+// Label 'Zo zie je het ...' tijdens het meekijken; knop 'Terug' zodra de camera niet in de vaste stand staat.
+function onLookChange() {
+  const scenes = [mainScene, ...optScenes].filter(Boolean);
+  const key = scenes.find((s) => s.look)?.look;
+  els.lookBadge.hidden = !key;
   if (key) {
-    els.lookBadge.hidden = false;
     els.lookBadge.style.setProperty('--kw', VIEW[key].kleur);
     els.lookBadge.innerHTML = `Zo zie je het ${kw(key)}`;
-    els.reset.hidden = false;
-  } else if (![mainScene, ...optScenes].some((s) => s?.look)) {
-    els.lookBadge.hidden = true;
-    els.reset.hidden = true;
   }
+  els.reset.hidden = !scenes.some((s) => s.look || s.free);
+}
+
+// Vrij draaien: het automatische meekijken wacht niet meer, en bij oefening 3
+// draaien de drie bouwsels samen, zodat je ze vanuit dezelfde hoek vergelijkt.
+function onOrbit(theta, phi, source) {
+  clearTimeout(lookTimer);
+  if (Q?.q.type === 3) optScenes.forEach((s) => { if (s !== source) s.orbitTo(theta, phi); });
 }
 
 function initScenes() {
   try {
-    mainScene = new BlokScene(els.sceneMain, { onArrow: onArrowTap, onLookChange });
-    optScenes = els.opts.map((opt, i) => new BlokScene($('.scene', opt), { onTap: () => selectOption(i), onLookChange }));
+    mainScene = new BlokScene(els.sceneMain, { onArrow: onArrowTap, onLookChange, onOrbit });
+    optScenes = els.opts.map((opt, i) => new BlokScene($('.scene', opt), { onTap: () => selectOption(i), onLookChange, onOrbit }));
     return true;
   } catch (err) {
     console.error(err);
@@ -193,6 +201,7 @@ function render() {
   els.btnCheck.hidden = false;
   els.btnCheck.disabled = true;
   els.btnNext.hidden = true;
+  els.dragTip.hidden = true;
   els.lookBadge.hidden = true;
   els.reset.hidden = true;
   if (q.type === 1) renderQ1(q);
@@ -355,8 +364,12 @@ function check() {
   }
 
   record(good);
-  // Fout: kijk automatisch mee langs de juiste pijl.
-  if (!good) lookTimer = setTimeout(() => lookAlong(q.key), AUTO_LOOK_MS);
+  // Fout: kijk automatisch mee langs de juiste pijl, en daarna mag de leerling vrij draaien.
+  if (!good) {
+    lookTimer = setTimeout(() => lookAlong(q.key), AUTO_LOOK_MS);
+    (q.type === 3 ? optScenes : [mainScene]).forEach((s) => s.setOrbit(true));
+    els.dragTip.hidden = false;
+  }
 
   els.btnCheck.hidden = true;
   els.btnNext.hidden = false;

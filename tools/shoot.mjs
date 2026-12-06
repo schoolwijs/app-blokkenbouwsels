@@ -87,6 +87,38 @@ async function answer(page, wrongFirst) {
   return type;
 }
 
+// Na een fout: slepen draait het bouwsel, 'Terug' zet het terug, pijltjestoetsen draaien ook.
+async function freeRotate(page, label, type, shot) {
+  const sceneSel = type === 3 ? '.opt .scene' : '#scene-main';
+  const state = () => page.evaluate(() => ({
+    badge: !document.querySelector('#look-badge').hidden,
+    reset: !document.querySelector('#reset-view').hidden,
+    tip: !document.querySelector('#drag-tip').hidden,
+  }));
+  const before = await page.locator('.stage').screenshot();
+  const box = await page.locator(`${sceneSel} canvas`).first().boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(cx + i * 10, cy - i * 4);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  let st = await state();
+  if (st.badge || !st.reset || !st.tip) errors.push(`${label}: na slepen ${JSON.stringify(st)}`);
+  const after = await page.locator('.stage').screenshot();
+  if (before.equals(after)) errors.push(`${label}: beeld verandert niet bij slepen`);
+  await page.screenshot({ path: shot });
+  await page.click('#reset-view');
+  await page.waitForTimeout(1300);
+  st = await state();
+  if (st.reset) errors.push(`${label}: 'Terug' blijft zichtbaar na terugzetten`);
+  await page.focus(sceneSel);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(200);
+  st = await state();
+  if (!st.reset) errors.push(`${label}: pijltjestoetsen draaien niet`);
+}
+
 // ---------- 1. schermafbeeldingen ----------
 for (const name of only) {
   const [w, h] = sizes[name];
@@ -114,6 +146,9 @@ for (const name of only) {
       const look = await page.evaluate(() => !document.querySelector('#look-badge').hidden && !document.querySelector('#reset-view').hidden);
       if (!look) errors.push(`${name} type${type}: kijkt niet automatisch mee na een fout`);
       await page.screenshot({ path: join(outDir, `${name}-type${type}-look.png`) });
+      await freeRotate(page, `${name} type${type}`, type, join(outDir, `${name}-type${type}-drag.png`));
+    } else if (!(await page.$eval('#drag-tip', (el) => el.hidden))) {
+      errors.push(`${name} type${type}: draaitip zichtbaar na een juist antwoord`);
     }
   }
   // eindscherm

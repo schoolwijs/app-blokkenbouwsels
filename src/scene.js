@@ -5,9 +5,11 @@ import {
   BASE_FOV, ARROW_LEN, LABEL_W, LABEL_H, arrowGeom, fitSphere, fitPoints, fitDistance, cameraPosition,
 } from './layout.js';
 
-// Vaste camerastand (geen draaien). Enkel na het antwoord kan "Kijk mee" de camera
-// even precies langs een pijl laten kijken, als uitleg.
+// Vaste camerastand. Na een fout antwoord kijkt de camera mee langs de juiste pijl
+// ("kijk mee") en mag de leerling het bouwsel vrij draaien (slepen of pijltjestoetsen).
 const LOOK_FOV = 11;
+const PHI_MIN = 0.05, PHI_MAX = Math.PI / 2;
+const DRAG_SPEED = 0.011;
 const UP = new THREE.Vector3(0, 1, 0);
 const LOOK_GOAL = {
   voor: [0, Math.PI / 2],
@@ -178,6 +180,9 @@ export class BlokScene {
     this.faces = [];
     this.blocks = [];
     this.look = null;
+    this.free = false; // vrij gedraaid, weg van de vaste stand
+    this.orbit = false; // vrij draaien toegelaten
+    this.drag = null;
     this.hover = null;
     this.center = new THREE.Vector3(0, 1.4, 0);
     this.radius = 4;
@@ -221,8 +226,12 @@ export class BlokScene {
     this.pointer = new THREE.Vector2();
     const el = r.domElement;
     el.addEventListener('click', (e) => this.onTap(e));
-    el.addEventListener('pointermove', (e) => this.onHover(e));
+    el.addEventListener('pointerdown', (e) => this.onDown(e));
+    el.addEventListener('pointermove', (e) => this.onMove(e));
+    el.addEventListener('pointerup', (e) => this.onUp(e));
+    el.addEventListener('pointercancel', (e) => this.onUp(e));
     el.addEventListener('pointerleave', () => this.setHover(null));
+    host.addEventListener('keydown', (e) => this.onKey(e));
 
     new ResizeObserver(() => this.resize()).observe(host);
     SCENES.add(this);
@@ -253,6 +262,7 @@ export class BlokScene {
   // f: hoogtekaart; color: kleur; arrows: {sleutel: toestand}; view: {theta, phi};
   // layout: {arrowY, center, radius} uit de zichtbaarheidscheck (null = zelf berekenen)
   show({ f, color, arrows, view, layout }) {
+    this.setOrbit(false);
     this.figure.clear();
     this.blocks = [];
     this.faces = [];
@@ -364,7 +374,7 @@ export class BlokScene {
     this.dirty = true;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    if (this.look) this.placeCamera(this.cur.theta, this.cur.phi);
+    if (this.look || this.free) this.placeCamera(this.cur.theta, this.cur.phi);
     else if (this.homePos && !this.anims.some((a) => a.camera)) this.applyHome();
   }
 
@@ -400,6 +410,7 @@ export class BlokScene {
 
   resetView(immediate = false) {
     this.look = null;
+    this.free = false;
     if (immediate) {
       this.anims = this.anims.filter((a) => !a.camera);
       this.applyHome();
@@ -413,6 +424,7 @@ export class BlokScene {
   // Kijk exact langs een pijl: de pijlen verdwijnen even en de camera wordt bijna "plat".
   flyTo(key) {
     this.look = key;
+    this.free = false;
     const [theta, phi] = LOOK_GOAL[key];
     const dist = fitDistance(this.radius, LOOK_FOV, this.camera.aspect);
     this.tweenTo({ theta, phi, fov: LOOK_FOV, dist, target: this.center.clone() }, 1300, () => this.placeCamera(theta, phi));
@@ -457,6 +469,82 @@ export class BlokScene {
     });
   }
 
+  // ---------- vrij draaien ----------
+  setOrbit(on) {
+    this.orbit = on;
+    this.drag = null;
+    this.renderer.domElement.style.touchAction = on ? 'none' : '';
+    if (on) {
+      this.host.tabIndex = 0;
+      this.host.setAttribute('aria-description', 'Sleep of gebruik de pijltjestoetsen om te draaien.');
+    } else {
+      this.host.removeAttribute('tabindex');
+      this.host.removeAttribute('aria-description');
+    }
+    this.updateCursor();
+  }
+
+  // Draai naar (theta, phi) rond het bouwsel, met de gewone beeldhoek. De pijlen draaien mee.
+  orbitTo(theta, phi) {
+    const changed = this.look || !this.free;
+    this.look = null;
+    this.free = true;
+    this.anims = this.anims.filter((a) => !a.camera);
+    if (this.camera.fov !== BASE_FOV) {
+      this.camera.fov = BASE_FOV;
+      this.camera.updateProjectionMatrix();
+    }
+    this.placeCamera(theta, Math.min(PHI_MAX, Math.max(PHI_MIN, phi)));
+    this.dirty = true;
+    if (changed) this.opts.onLookChange?.(null);
+  }
+
+  rotateBy(dTheta, dPhi) {
+    this.orbitTo(this.cur.theta + dTheta, this.cur.phi + dPhi);
+    this.opts.onOrbit?.(this.cur.theta, this.cur.phi, this);
+  }
+
+  onDown(e) {
+    this.dragged = false;
+    if (!this.orbit || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    this.drag = { x: e.clientX, y: e.clientY, moved: false };
+    this.renderer.domElement.setPointerCapture?.(e.pointerId);
+  }
+
+  onMove(e) {
+    const d = this.drag;
+    if (!d) return this.onHover(e);
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 5) return;
+    if (!d.moved) { d.moved = true; this.updateCursor(); }
+    d.x = e.clientX;
+    d.y = e.clientY;
+    this.rotateBy(-dx * DRAG_SPEED, -dy * DRAG_SPEED);
+  }
+
+  onUp() {
+    if (!this.drag) return;
+    this.dragged = this.drag.moved;
+    this.drag = null;
+    this.updateCursor();
+  }
+
+  onKey(e) {
+    if (!this.orbit) return;
+    const step = 0.15;
+    const d = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    this.rotateBy(d[0], d[1]);
+  }
+
+  updateCursor() {
+    const el = this.renderer.domElement;
+    if (this.drag?.moved) el.style.cursor = 'grabbing';
+    else if (this.orbit) el.style.cursor = 'grab';
+    else el.style.cursor = this.hover || this.opts.onTap ? 'pointer' : 'default';
+  }
+
   hitArrow(e) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
@@ -477,10 +565,11 @@ export class BlokScene {
   setHover(key) {
     if (key !== this.hover) this.dirty = true;
     this.hover = key;
-    this.renderer.domElement.style.cursor = key || this.opts.onTap ? 'pointer' : 'default';
+    this.updateCursor();
   }
 
   onTap(e) {
+    if (this.dragged) { this.dragged = false; return; } // einde van een sleepbeweging, geen klik
     if (this.clickable) {
       const key = this.hitArrow(e);
       if (key) { this.opts.onArrow?.(key); return; }
