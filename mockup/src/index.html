@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blokkenbouwsels — mockup</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<main class="app">
+  <header class="bar">
+    <span class="mock-pill">Mockup</span>
+    <nav class="tabs" aria-label="Soort oefening">
+      <button class="tab" type="button" data-type="1" aria-pressed="true"><b>1</b><span>Kies het aanzicht</span></button>
+      <button class="tab" type="button" data-type="2" aria-pressed="false"><b>2</b><span>Welk aanzicht is dit?</span></button>
+      <button class="tab" type="button" data-type="3" aria-pressed="false"><b>3</b><span>Welk blokkenbouwsel?</span></button>
+    </nav>
+    <div class="teacher-wrap">
+      <button class="teacher-btn" id="teacher-btn" type="button" aria-expanded="false" aria-controls="teacher">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="7" r="2.4" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="10" cy="17" r="2.4" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>
+        <span>Leerkracht</span>
+      </button>
+      <div class="teacher" id="teacher" hidden>
+        <p class="t-title">Instellingen van de leerkracht</p>
+        <fieldset>
+          <legend>Hoogste toren</legend>
+          <label><input type="radio" name="hoogte" value="2"> 2 blokjes hoog</label>
+          <label><input type="radio" name="hoogte" value="3"> 3 blokjes hoog</label>
+        </fieldset>
+        <label class="check"><input type="checkbox" id="verstopt">
+          <span>Verstopte torens<small>Een hogere toren staat achter een lagere. In het aanzicht zie je hem boven de voorste uitsteken.</small></span>
+        </label>
+        <p class="t-note">In Schoolwijs kies je dit bij "Wijs toe".</p>
+      </div>
+    </div>
+  </header>
+
+  <div class="play">
+    <section class="stage" aria-label="Blokkenbouwsel in 3D">
+      <div class="stage-main">
+        <div class="scene" id="scene-main" tabindex="0"
+             aria-label="Blokkenbouwsel in 3D. Sleep om te draaien, of gebruik de pijltjestoetsen."></div>
+      </div>
+      <div class="stage-options" hidden>
+        <div class="opt" data-i="0"><div class="scene" tabindex="0" aria-label="Blokkenbouwsel A. Sleep om te draaien."></div><button class="pick" type="button" aria-pressed="false">A</button></div>
+        <div class="opt" data-i="1"><div class="scene" tabindex="0" aria-label="Blokkenbouwsel B. Sleep om te draaien."></div><button class="pick" type="button" aria-pressed="false">B</button></div>
+        <div class="opt" data-i="2"><div class="scene" tabindex="0" aria-label="Blokkenbouwsel C. Sleep om te draaien."></div><button class="pick" type="button" aria-pressed="false">C</button></div>
+      </div>
+      <p class="look-badge" id="look-badge" hidden></p>
+      <button class="tool" id="reset-view" type="button" hidden aria-label="Terug naar de tekening">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M4 3.5V8h4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Terug</span>
+      </button>
+    </section>
+
+    <section class="panel" aria-live="off">
+      <div class="q-head">
+        <h1 class="question" id="q-text"></h1>
+        <div class="q-figure" id="q-figure"></div>
+      </div>
+      <div class="q-body" id="q-body"></div>
+      <div class="feedback" id="feedback" role="status" aria-live="polite"></div>
+      <div class="actions">
+        <span class="look-slot" id="look-slot"></span>
+        <button class="sw-button" id="btn-check" type="button" disabled>Controleer</button>
+        <button class="sw-button" id="btn-next" type="button" hidden>Volgende ›</button>
+      </div>
+    </section>
+  </div>
+</main>
+<script>/*JS*/</script>
+</body>
+</html>
