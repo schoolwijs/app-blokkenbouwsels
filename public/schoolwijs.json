@@ -39,5 +39,6 @@
       "default": "gemakkelijk"
     },
     "aantal": { "type": "integer", "label": "Aantal oefeningen", "min": 5, "max": 30, "default": 10 }
-  }
+  },
+  "source": { "repo": "https://github.com/schoolwijs/app-blokkenbouwsels" }
 }
