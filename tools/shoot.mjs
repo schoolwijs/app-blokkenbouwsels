@@ -89,6 +89,14 @@ async function answer(page, wrongFirst) {
   await page.click('#btn-check');
   return type;
 }
+// Uitgewerkt voorbeeld: de eerste keer dat een soort oefening komt.
+const isExample = (page) => page.$eval('#counter', (el) => el.textContent.startsWith('Voorbeeld'));
+async function skipExample(page) {
+  if (!(await isExample(page))) return false;
+  await page.click('#btn-next');
+  await page.waitForTimeout(150);
+  return true;
+}
 // Na een eerste fout: tip en tweede kans (de knop Controleer blijft staan).
 const inTip = (page) => page.$eval('#btn-check', (b) => !b.hidden);
 async function secondTry(page, type, last) {
@@ -144,6 +152,13 @@ for (const name of only) {
   for (const type of [1, 2, 3]) {
     await page.goto(`${base}?niveau=moeilijk&type=${type}`);
     await page.waitForSelector('#q-panel:not([hidden])');
+    if (!(await isExample(page))) errors.push(`${name} type${type}: geen voorbeeld bij de eerste vraag`);
+    await page.waitForTimeout(2600); // het voorbeeld kijkt mee langs de pijl
+    await page.screenshot({ path: join(outDir, `${name}-type${type}-voorbeeld.png`) });
+    await noScroll(page, `${name} type${type} voorbeeld`);
+    if (!(await page.$('.feedback.example')) || (await currentType(page)) !== type) errors.push(`${name} type${type}: voorbeeld klopt niet`);
+    await skipExample(page);
+    if (await isExample(page)) errors.push(`${name} type${type}: tweede voorbeeld na elkaar`);
     await page.waitForTimeout(700);
     await page.screenshot({ path: join(outDir, `${name}-type${type}.png`) });
     await noScroll(page, `${name} type${type}`);
@@ -176,6 +191,7 @@ for (const name of only) {
   await page.goto(`${base}?niveau=gemakkelijk&aantal=5`);
   await page.waitForSelector('#q-panel:not([hidden])');
   for (let i = 0; i < 20 && !(await page.$('#end-panel:not([hidden])')); i++) {
+    if (await skipExample(page)) continue;
     const type = await answer(page, false);
     if (await inTip(page)) await secondTry(page, type, false);
     await page.click('#btn-next');
@@ -195,6 +211,7 @@ if (SDK_DIR) for (const name of ['chromebook', 'gsm', 'ipadliggend']) {
     await page.goto(`${base}?niveau=moeilijk&type=${type}`);
     await page.waitForSelector('#q-panel:not([hidden])', { timeout: 6000 });
     await page.evaluate(() => document.documentElement.setAttribute('data-sw-reading', 'large'));
+    await skipExample(page);
     await answer(page, true);
     await page.waitForTimeout(400);
     if (await inTip(page)) {
@@ -245,8 +262,15 @@ async function series(settings, label, store = {}) {
   if (version !== 'Versie 1.2.3') errors.push(`${label}: versie ${JSON.stringify(version)}`);
   const types = [];
   const levels = [];
+  const examples = [];
   let questions = 0;
   for (; questions < 80 && !(await page.$('#end-panel:not([hidden])')); questions++) {
+    if (await isExample(page)) {
+      examples.push(await currentType(page));
+      await skipExample(page);
+      questions--;
+      continue;
+    }
     levels.push((await page.$eval('#counter', (el) => el.textContent)).split(' · ')[1]);
     const type = await answer(page, questions % 3 === 0);
     types.push(type);
@@ -312,6 +336,10 @@ async function series(settings, label, store = {}) {
     update(track, skill, a.correct);
   });
   console.log(`${label}: niveaus ${levels.map((l) => l?.slice(0, 4)).join(' ')}`);
+  // Een voorbeeld bij elke soort oefening, één keer per leerling, vóór de eerste vraag van die soort.
+  const seenBefore = store.voorbeelden || [];
+  const wantExamples = [...new Set(types)].filter((t) => !seenBefore.includes(t)).sort().join('');
+  check([...examples].sort().join('') === wantExamples, `voorbeelden ${examples.join('')}, verwacht ${wantExamples}`);
   // Bewaard voor de volgende keer: elke vraag die niet meteen juist was (hoogstens 8).
   const after = await page.evaluate(() => window.__store);
   const kept = (after.herhaal || []).map((q) => q.item);
@@ -354,6 +382,7 @@ if (SDK_DIR) {
   await page.waitForSelector('#start-panel:not([hidden])', { timeout: 6000 });
   const mode = await page.evaluate(async () => (await window.Schoolwijs.connect()).context.mode);
   await page.click('.level >> nth=1');
+  await skipExample(page);
   await answer(page, false);
   await page.waitForTimeout(300);
   console.log(`sdk-standalone: modus ${mode}, console: ${log.filter((l) => /answer|evidence/i.test(l)).slice(0, 2).join(' | ') || '(geen evidence-log)'}`);

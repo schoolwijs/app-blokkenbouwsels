@@ -256,6 +256,7 @@ mark.kw {
 .feedback.show { display: block; }
 .feedback.good { background: var(--good-soft); border: 2px solid #a5e2c6; }
 .feedback.bad { background: var(--bad-soft); border: 2px solid #ffc3d6; }
+.feedback.example { background: var(--sw-sage); border: 2px solid #cfe0c6; }
 .feedback p { margin: 0 0 0.35rem; }
 .feedback p:last-child { margin-bottom: 0; }
 .feedback strong { font-family: var(--sw-font-display); font-weight: 900; }

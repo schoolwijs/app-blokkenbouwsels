@@ -63,6 +63,7 @@ const send = (call) => { if (call) sent.push(call.catch((e) => console.warn(e?.m
 // Zo'n vraag verdwijnt uit de lijst zodra de leerling ze in een latere sessie meteen juist heeft.
 const REVIEW_KEY = 'herhaal';
 const REVIEW_MAX = 8;
+const EXAMPLES_KEY = 'voorbeelden'; // de soorten oefeningen waarvan de leerling het voorbeeld al zag
 let review = [];
 
 const validQuestion = (q) => !!q && [1, 2, 3].includes(q.type) && VIEW_KEYS.includes(q.key) &&
@@ -72,8 +73,9 @@ const validQuestion = (q) => !!q && [1, 2, 3].includes(q.type) && VIEW_KEYS.incl
 async function loadStored() {
   if (!sw?.storage) return;
   try {
-    const list = await sw.storage.get(REVIEW_KEY);
+    const [list, seen] = await Promise.all([sw.storage.get(REVIEW_KEY), sw.storage.get(EXAMPLES_KEY)]);
     review = Array.isArray(list) ? list.filter(validQuestion).slice(-REVIEW_MAX) : [];
+    if (Array.isArray(seen)) seenExamples = new Set(seen.filter((t) => [1, 2, 3].includes(t)));
   } catch (e) {
     console.warn(e?.message || e);
   }
@@ -204,10 +206,10 @@ function startSeries(level, total) {
 }
 
 // Een nieuwe vraag voor de volgende vaardigheid, op haar huidige niveau.
-function newQuestion() {
+function newQuestion(type) {
   const skill = nextSkill(S.track, S.lastSkill);
   const level = LEVEL_KEYS[S.track.skills[skill].level];
-  return { ...BUILD[nextType()](LEVELS[level], SKILL_KEYS[skill]), level };
+  return { ...BUILD[type](LEVELS[level], SKILL_KEYS[skill]), level };
 }
 
 function nextType() {
@@ -231,7 +233,20 @@ function takeAgain() {
 function ask() {
   clearTimeout(lookTimer);
   const due = takeAgain();
-  const q = due ? reshuffle(due.q) : newQuestion();
+  let q;
+  if (due) {
+    q = reshuffle(due.q);
+  } else {
+    // Een nieuwe soort oefening: eerst een uitgewerkt voorbeeld.
+    const type = S.pendingType ?? nextType();
+    S.pendingType = null;
+    if (needsExample(type)) {
+      S.pendingType = type;
+      showExample(type);
+      return;
+    }
+    q = newQuestion(type);
+  }
   S.lastType = q.type;
   S.lastSkill = SKILL[q.key];
   Q = {
@@ -342,10 +357,61 @@ function selectOption(i) {
   els.btnCheck.disabled = false;
 }
 
-function showFeedback(good, html) {
+// kind: true (juist), false (niet juist) of 'example' (uitgewerkt voorbeeld)
+function showFeedback(kind, html) {
   els.qPanel.classList.add('checked');
-  els.feedback.className = `feedback show ${good ? 'good' : 'bad'}`;
+  els.feedback.className = `feedback show ${kind === true ? 'good' : kind === false ? 'bad' : kind}`;
   els.feedback.innerHTML = html;
+}
+
+// ---------- uitgewerkt voorbeeld ----------
+// De eerste keer dat een soort oefening komt, lost de app er één voor: het juiste antwoord
+// staat aangeduid, de camera kijkt mee langs de pijl, en de tekst zegt waar je op tikt.
+let seenExamples = new Set();
+const needsExample = (type) => !seenExamples.has(type) && !(testing() && params.get('voorbeeld') === '0');
+
+function showExample(type) {
+  const q = { ...BUILD[type](LEVELS.gemakkelijk, ['voor']), level: 'gemakkelijk' };
+  Q = { q, example: true, sel: null, checked: true, hints: 0, tried: new Set(), shownAt: Date.now(), retries: 0 };
+  render();
+  els.counter.textContent = 'Voorbeeld: zo werkt het';
+  let html;
+  if (type === 1) {
+    $$('.tile', els.qBody).forEach((b) => {
+      b.disabled = true;
+      if (q.options[+b.dataset.i].why === 'juist') b.classList.add('good');
+    });
+    html = `<p><strong>Voorbeeld.</strong> ${howToLook(q.f, q.key)}</p>
+      <p>Daarom tik je op deze tekening, en daarna op <b>Controleer</b>.</p>`;
+  } else if (type === 2) {
+    $$('.tile', els.qBody).forEach((b) => {
+      b.disabled = true;
+      if (b.dataset.k === q.key) b.classList.add('good');
+    });
+    mainScene.clickable = false;
+    mainScene.setArrowStates(Object.fromEntries(VIEW_KEYS.map((k) => [k, k === q.key ? 'good' : 'dim'])));
+    html = `<p><strong>Voorbeeld.</strong> Kijk langs elke pijl tot je deze tekening ziet. ${howToLook(q.f, q.key)}</p>
+      <p>Daarom tik je op ${arrowName(q.key)} of op <b>${VIEW[q.key].naam}</b>, en daarna op <b>Controleer</b>.</p>`;
+  } else {
+    const right = q.options.find((o) => o.correct);
+    els.opts.forEach((opt, i) => {
+      if (q.options[i].correct) opt.classList.add('good');
+      $('.pick', opt).disabled = true;
+    });
+    html = `<p><strong>Voorbeeld.</strong> Kijk bij elk bouwsel langs ${arrowName(q.key)}.
+      Enkel bij bouwsel ${right.letter} zie je deze tekening.</p>
+      <p>Daarom tik je op <b>${right.letter}</b>, en daarna op <b>Controleer</b>.</p>`;
+  }
+  showFeedback('example', html);
+  els.btnCheck.hidden = true;
+  els.btnNext.hidden = false;
+  els.btnNext.textContent = 'Nu jij ›';
+  lookTimer = setTimeout(() => lookAlong(q.key), AUTO_LOOK_MS);
+}
+
+function exampleSeen(type) {
+  seenExamples.add(type);
+  if (sw?.storage) send(sw.storage.set(EXAMPLES_KEY, [...seenExamples]));
 }
 
 function lookAlong(key) {
@@ -559,6 +625,10 @@ const moreToCome = () => S.done < S.total || S.again.length > 0;
 
 async function next() {
   clearTimeout(lookTimer);
+  if (Q?.example) {
+    exampleSeen(Q.q.type);
+    return ask();
+  }
   if (moreToCome()) return ask();
   // einde van de reeks
   if (S.allRight) milestone('foutloos');
