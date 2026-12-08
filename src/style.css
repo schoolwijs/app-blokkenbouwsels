@@ -153,6 +153,23 @@ html[data-sw-reading='dyslexia'] body { line-height: 1.6; }
   padding: 0.2rem 0.2rem 0.2rem 0;
 }
 .panel[hidden] { display: none; }
+.q-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.read-aloud {
+  appearance: none;
+  flex: none;
+  min-height: 44px;
+  padding: 0 0.85rem 0 0.65rem;
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  border: 2px solid var(--sw-line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--sw-deep);
+  font: 800 0.88rem/1 var(--sw-font-display);
+  cursor: pointer;
+}
+.read-aloud svg { width: 1.3em; height: 1.3em; }
+.read-aloud:hover { background: var(--sw-sage); }
+.read-aloud[hidden] { display: none; }
 .counter {
   margin: 0;
   color: var(--sw-muted);

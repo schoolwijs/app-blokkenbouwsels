@@ -276,6 +276,50 @@ for (const name of only.filter((n) => ['gsm', 'chromebook', 'digibord'].includes
   await page.close();
 }
 
+// ---------- 1d. voorlezen (voorkeur readAloud) ----------
+for (const name of only.filter((n) => ['gsm', 'chromebook'].includes(n))) {
+  const [w, h] = sizes[name];
+  const page = await browser.newPage({ viewport: { width: w, height: h } });
+  watch(page, `${name}-voorlezen`);
+  await page.addInitScript(() => {
+    // een Vlaamse stem, want Chrome zonder venster heeft er geen
+    window.__spoken = [];
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    const synth = { getVoices: () => [{ lang: 'nl-BE', name: 'Test' }], speak: (u) => window.__spoken.push(u.text), cancel() {}, addEventListener() {} };
+    Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
+    const handlers = {};
+    window.__emit = (ev, data) => handlers[ev]?.(data);
+    const sess = {
+      context: { mode: 'learner', app: { id: 'blokkenbouwsels', version: '1', title: '' }, assignment: { id: 'x', goals: [], dueAt: null },
+        settings: { niveau: 'gemiddeld', aantal: 10 }, preferences: { sound: true, reducedMotion: false, reading: 'default', readAloud: true } },
+      ready() {}, progress() {}, on: (ev, h) => { handlers[ev] = h; return () => {}; },
+      evidence: { answer: async () => ({}), milestone: async () => ({}), complete: async () => ({}) },
+    };
+    Object.defineProperty(window, 'Schoolwijs', { value: { connect: async () => sess }, configurable: false });
+  });
+  await page.goto(base);
+  await page.waitForSelector('#q-panel:not([hidden])', { timeout: 5000 });
+  await skipExample(page);
+  const visible = () => page.$eval('#read-aloud', (b) => !b.hidden);
+  if (!(await visible())) errors.push(`${name} voorlezen: geen knop`);
+  await noScroll(page, `${name} voorlezen`);
+  await page.screenshot({ path: join(outDir, `voorlezen-${name}.png`) });
+  await page.click('#read-aloud');
+  const question = await page.$eval('#q-text', (el) => el.textContent);
+  let spoken = await page.evaluate(() => window.__spoken.at(-1) || '');
+  if (!spoken.startsWith(question)) errors.push(`${name} voorlezen: leest ${JSON.stringify(spoken)}`);
+  await answer(page, true); // daarna staat er feedback: een tip of de uitleg
+  await page.waitForTimeout(300);
+  await noScroll(page, `${name} voorlezen na controle`);
+  await page.click('#read-aloud');
+  spoken = await page.evaluate(() => window.__spoken.at(-1) || '');
+  const fb = await page.$eval('#feedback', (el) => el.textContent.replace(/\s+/g, ' ').trim());
+  if (!spoken.includes(fb.slice(0, 20))) errors.push(`${name} voorlezen: feedback niet voorgelezen (${JSON.stringify(spoken)})`);
+  await page.evaluate(() => window.__emit('preferences', { readAloud: false }));
+  if (await visible()) errors.push(`${name} voorlezen: knop blijft na het uitzetten`);
+  await page.close();
+}
+
 // ---------- 2. reeks met een nagebootste Schoolwijs-opdracht ----------
 // store: de bewaarde gegevens van de leerling (sw.storage), om een volgende sessie na te bootsen.
 async function series(settings, label, store = {}) {

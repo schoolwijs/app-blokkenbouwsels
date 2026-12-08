@@ -36,6 +36,7 @@ const els = {
   endScore: $('#end-score'),
   endExtra: $('#end-extra'),
   version: $('#version'),
+  readAloud: $('#read-aloud'),
 };
 
 // Mogelijke afbreekpunten (zacht afbreekstreepje) voor smalle knoppen met grote letters.
@@ -95,6 +96,41 @@ function forget(q) {
   const before = review.length;
   review = review.filter((r) => r.item !== q.item);
   if (review.length !== before) saveReview();
+}
+
+// ---------- voorlezen (voorkeur readAloud) ----------
+// Een knop "Lees voor" als de leerling dat wil en de browser een Vlaamse of Nederlandse stem heeft.
+const speech = window.speechSynthesis;
+let voice = null;
+let wantsReadAloud = false;
+
+function pickVoice() {
+  const voices = speech?.getVoices?.() ?? [];
+  const lang = (v) => v.lang.replace('_', '-').toLowerCase();
+  voice = voices.find((v) => lang(v) === 'nl-be') ?? voices.find((v) => lang(v) === 'nl-nl') ?? null;
+  updateReadAloud();
+}
+
+function updateReadAloud() {
+  els.readAloud.hidden = !(wantsReadAloud && voice);
+}
+
+function readAloud() {
+  if (!voice) return;
+  speech.cancel();
+  const parts = [els.qText.textContent];
+  if (!els.qPanel.classList.contains('checked')) parts.push($('.sub', els.qBody)?.textContent);
+  if (els.feedback.classList.contains('show')) parts.push(els.feedback.textContent);
+  const u = new SpeechSynthesisUtterance(parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim());
+  u.voice = voice;
+  u.lang = voice.lang;
+  u.rate = 0.95;
+  speech.speak(u);
+}
+
+if (speech) {
+  pickVoice();
+  speech.addEventListener?.('voiceschanged', pickVoice);
 }
 
 // ---------- tekenhulpjes ----------
@@ -270,6 +306,7 @@ function ask() {
 
 function render() {
   const { q } = Q;
+  speech?.cancel();
   showPanel('question');
   showStage(q.type === 3);
   const naam = LEVELS[q.level]?.naam ?? '';
@@ -690,6 +727,7 @@ function showEnd() {
 
 // ---------- start ----------
 els.btnCheck.addEventListener('click', check);
+els.readAloud.addEventListener('click', readAloud);
 els.btnNext.addEventListener('click', next);
 els.reset.addEventListener('click', () => {
   clearTimeout(lookTimer);
@@ -708,6 +746,13 @@ async function boot() {
   }
   const ctx = sw?.context;
   const settings = ctx?.settings ?? {};
+  // Voorlezen als de leerling dat wil; de voorkeur kan veranderen tijdens het oefenen.
+  wantsReadAloud = !!ctx?.preferences?.readAloud || (testing() && params.get('voorlezen') === '1');
+  updateReadAloud();
+  sw?.on?.('preferences', (p) => {
+    wantsReadAloud = !!p?.readAloud;
+    updateReadAloud();
+  });
   // De versie staat klein in een hoek, enkel binnen Schoolwijs.
   const version = ctx?.mode !== 'standalone' && ctx?.app?.version;
   if (version) {

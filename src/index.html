@@ -48,7 +48,13 @@
     </section>
 
     <section class="panel" id="q-panel" hidden>
-      <p class="counter" id="counter"></p>
+      <div class="q-top">
+        <p class="counter" id="counter"></p>
+        <button class="read-aloud" id="read-aloud" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+          <span>Lees voor</span>
+        </button>
+      </div>
       <div class="q-head">
         <h1 class="question" id="q-text"></h1>
         <div class="q-figure" id="q-figure"></div>
