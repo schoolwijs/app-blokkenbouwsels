@@ -6,6 +6,7 @@ import {
 } from './questions.js';
 import { createTracker, update, nextSkill, allMastered } from './adapt.js';
 import { BlokScene } from './scene.js';
+import { FlatScene } from './flat.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -150,16 +151,27 @@ function onOrbit(theta, phi, source) {
   if (Q?.q.type === 3) optScenes.forEach((s) => { if (s !== source) s.orbitTo(theta, phi); });
 }
 
+// Zonder WebGL: het grondplan in 2D (flat.js), met dezelfde vragen en bediening, maar zonder draaien.
+let flat = false;
 function initScenes() {
+  const made = [];
+  const make = (Scene, host, opts) => { const s = new Scene(host, opts); made.push(s); return s; };
+  const build = (Scene) => {
+    mainScene = make(Scene, els.sceneMain, { onArrow: onArrowTap, onLookChange, onOrbit });
+    optScenes = els.opts.map((opt, i) => make(Scene, $('.scene', opt), { onTap: () => selectOption(i), onLookChange, onOrbit }));
+  };
   try {
-    mainScene = new BlokScene(els.sceneMain, { onArrow: onArrowTap, onLookChange, onOrbit });
-    optScenes = els.opts.map((opt, i) => new BlokScene($('.scene', opt), { onTap: () => selectOption(i), onLookChange, onOrbit }));
-    return true;
+    build(BlokScene);
   } catch (err) {
-    console.error(err);
-    els.stage.insertAdjacentHTML('beforeend', '<p class="no-webgl">Dit toestel kan helaas geen 3D tonen.</p>');
-    return false;
+    console.warn(`Geen 3D, dus het grondplan in 2D: ${err?.message || err}`);
+    made.forEach((s) => s.dispose());
+    made.length = 0;
+    flat = true;
+    els.stage.classList.add('flat-stage');
+    els.stage.insertAdjacentHTML('beforeend', '<p class="flat-note">Elk getal zegt hoeveel blokjes er op elkaar staan.</p>');
+    build(FlatScene);
   }
+  return true;
 }
 
 function showStage(options) {
@@ -425,7 +437,7 @@ const isRight = (q, sel) =>
 // Na een fout mag de leerling het bouwsel draaien.
 function enableOrbit(q) {
   (q.type === 3 ? optScenes : [mainScene]).forEach((s) => s.setOrbit(true));
-  els.dragTip.hidden = false;
+  els.dragTip.hidden = flat;
 }
 
 function check() {

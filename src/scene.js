@@ -238,6 +238,14 @@ export class BlokScene {
     if (!loopStarted) { loopStarted = true; requestAnimationFrame(loop); }
   }
 
+  // Ruimt de renderer op, bv. als een volgende scène geen WebGL krijgt.
+  dispose() {
+    SCENES.delete(this);
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+
   makePlate() {
     const plate = new THREE.Group();
     const disc = new THREE.Mesh(

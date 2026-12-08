@@ -293,12 +293,29 @@ mark.kw {
 
 :where(button, [tabindex]):focus-visible { outline: 3px solid var(--sw-gold); outline-offset: 2px; }
 
-.no-webgl {
-  position: absolute; inset: 0;
-  display: grid; place-items: center;
-  padding: 1rem; text-align: center;
+/* ---------- zonder WebGL: grondplan in 2D ---------- */
+.flat { position: absolute; inset: 0; display: grid; place-items: center; padding: 0.4rem; }
+.flat svg { display: block; width: 100%; height: 100%; }
+.flat-h { font: 900 20px var(--sw-font-display); fill: #2f3b37; }
+.flat-arrow text { font: 800 12px var(--sw-font-display); }
+.flat-arrow.s-dim { opacity: 0.4; }
+.flat-arrow.s-bad { opacity: 0.45; }
+.flat.clickable .flat-arrow { cursor: pointer; }
+.flat.happy svg { animation: flat-hop 0.45s ease 2; }
+.flat.oops svg { animation: flat-shake 0.5s ease; }
+@keyframes flat-hop { 50% { transform: translateY(-4%); } }
+@keyframes flat-shake { 20%, 60% { transform: translateX(-2%); } 40%, 80% { transform: translateX(2%); } }
+@media (prefers-reduced-motion: reduce) { .flat svg { animation: none !important; } }
+html[data-sw-reduced-motion='true'] .flat svg { animation: none !important; }
+.flat-stage .stage-main { top: 1.7rem; }
+.flat-stage .stage-options { padding-top: 2.2rem; }
+.opt .flat { padding-bottom: 3rem; }
+.flat-note {
+  position: absolute; top: 0.45rem; left: 0; right: 0;
+  margin: 0; padding: 0 0.75rem;
+  text-align: center;
   color: var(--sw-muted);
-  font: 700 1rem/1.4 var(--sw-font-display);
+  font: 700 0.8rem/1.2 var(--sw-font-display);
 }
 
 /* ---------- smal scherm: vraag onder de tekening ---------- */

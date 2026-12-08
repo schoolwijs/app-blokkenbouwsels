@@ -47,10 +47,12 @@ const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
 });
 const errors = [];
-const watch = (page, name) => {
+// ignore: meldingen die in deze test verwacht zijn
+const watch = (page, name, ignore = null) => {
   page.on('console', (m) => {
     const t = m.text();
     if (!['error', 'warning'].includes(m.type()) || t.includes('GL Driver') || t.includes('GPU stall')) return;
+    if (ignore?.test(t)) return;
     if (t.includes('Failed to load resource')) return; // zie 'response' hieronder
     errors.push(`${name}: ${m.type()}: ${t}`);
   });
@@ -221,6 +223,55 @@ if (SDK_DIR) for (const name of ['chromebook', 'gsm', 'ipadliggend']) {
     }
     await noScroll(page, `${name} groot type${type} na controle`);
     await page.screenshot({ path: join(outDir, `groot-${name}-type${type}.png`) });
+  }
+  await page.close();
+}
+
+// ---------- 1c. zonder WebGL: het grondplan in 2D ----------
+for (const name of only.filter((n) => ['gsm', 'chromebook', 'digibord'].includes(n))) {
+  const [w, h] = sizes[name];
+  const page = await browser.newPage({ viewport: { width: w, height: h } });
+  watch(page, `${name}-2d`, /WebGL|Geen 3D/);
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+      return /webgl/i.test(type) ? null : get.call(this, type, ...rest);
+    };
+  });
+  for (const type of [1, 2, 3]) {
+    await page.goto(`${base}?niveau=moeilijk&type=${type}`);
+    await page.waitForSelector('#q-panel:not([hidden])', { timeout: 5000 });
+    const st = await page.evaluate(() => ({
+      canvas: document.querySelectorAll('canvas').length,
+      flat: document.querySelectorAll('.scene .flat').length,
+      shown: [...document.querySelectorAll('.scene .flat svg')].some((svg) => svg.getBoundingClientRect().width > 50),
+      note: !!document.querySelector('.flat-note'),
+    }));
+    if (st.canvas || st.flat !== 4 || !st.shown || !st.note) errors.push(`${name} 2d: ${JSON.stringify(st)}`);
+    if (type === 1) await page.screenshot({ path: join(outDir, `2d-${name}-voorbeeld.png`) });
+    await skipExample(page);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(outDir, `2d-${name}-type${type}.png`) });
+    await noScroll(page, `${name} 2d type${type}`);
+    if (type === 2) {
+      // een pijl in het grondplan aantikken kiest dat aanzicht
+      await page.click('.stage-main .flat-arrow[data-key="boven"]');
+      const pressed = await page.$eval('.tile[data-k="boven"]', (b) => b.getAttribute('aria-pressed'));
+      if (pressed !== 'true') errors.push(`${name} 2d: pijl aantikken kiest niets`);
+    }
+    if (type === 3) {
+      await page.click('.opt >> nth=1');
+      if (!(await page.$('.opt.selected'))) errors.push(`${name} 2d: bouwsel aantikken kiest niets`);
+    }
+    await answer(page, true);
+    await page.waitForTimeout(300);
+    if (await inTip(page)) {
+      if (await page.$eval('#drag-tip', (el) => !el.hidden)) errors.push(`${name} 2d: draaitip zonder 3D`);
+      await secondTry(page, type, true);
+      await page.waitForTimeout(1500);
+    }
+    await page.screenshot({ path: join(outDir, `2d-${name}-type${type}-check.png`) });
+    await noScroll(page, `${name} 2d type${type} na controle`);
   }
   await page.close();
 }
