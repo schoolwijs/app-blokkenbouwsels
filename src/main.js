@@ -33,6 +33,7 @@ const els = {
   endTitle: $('#end-title'),
   endScore: $('#end-score'),
   endExtra: $('#end-extra'),
+  version: $('#version'),
 };
 
 // Mogelijke afbreekpunten (zacht afbreekstreepje) voor smalle knoppen met grote letters.
@@ -481,6 +482,12 @@ async function boot() {
   }
   const ctx = sw?.context;
   const settings = ctx?.settings ?? {};
+  // De versie staat klein in een hoek, enkel binnen Schoolwijs.
+  const version = ctx?.mode !== 'standalone' && ctx?.app?.version;
+  if (version) {
+    els.version.textContent = `Versie ${version}`;
+    els.version.hidden = false;
+  }
   total = Math.max(5, Math.min(30, Math.round(+settings.aantal || 10)));
   if (testing()) total = Math.max(5, Math.min(30, +params.get('aantal') || total));
   if (!initScenes()) { sw?.ready(); return; }

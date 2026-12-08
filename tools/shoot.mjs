@@ -129,6 +129,7 @@ for (const name of only) {
   await page.waitForTimeout(700);
   await page.screenshot({ path: join(outDir, `${name}-0-start.png`) });
   await noScroll(page, `${name} beginscherm`);
+  if (!(await page.$eval('#version', (el) => el.hidden))) errors.push(`${name}: versie zichtbaar zonder Schoolwijs`);
   for (const type of [1, 2, 3]) {
     await page.goto(`${base}?niveau=moeilijk&type=${type}`);
     await page.waitForSelector('#q-panel:not([hidden])');
@@ -189,7 +190,10 @@ async function series(settings, label) {
     window.__calls = [];
     const log = (name, arg) => { window.__calls.push({ name, arg: arg === undefined ? null : JSON.parse(JSON.stringify(arg)) }); };
     const sess = {
-      context: { mode: 'learner', assignment: { id: 'x', goals: [], dueAt: null }, settings, preferences: {} },
+      context: {
+        mode: 'learner', app: { id: 'blokkenbouwsels', version: '1.2.3', title: 'Blokkenbouwsels' },
+        assignment: { id: 'x', goals: [], dueAt: null }, settings, preferences: {},
+      },
       ready: () => log('ready'),
       progress: (done, total) => log('progress', { done, total }),
       evidence: {
@@ -202,6 +206,8 @@ async function series(settings, label) {
   }, settings);
   await page.goto(base);
   await page.waitForSelector('#q-panel:not([hidden])', { timeout: 5000 });
+  const version = await page.$eval('#version', (el) => (el.hidden ? null : el.textContent));
+  if (version !== 'Versie 1.2.3') errors.push(`${label}: versie ${JSON.stringify(version)}`);
   const types = [];
   let questions = 0;
   for (; questions < 80 && !(await page.$('#end-panel:not([hidden])')); questions++) {
