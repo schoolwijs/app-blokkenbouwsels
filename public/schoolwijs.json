@@ -11,9 +11,9 @@
   "duration": "10 min",
   "modes": ["learner", "classroom"],
   "skills": {
-    "vooraanzicht": { "label": "Vooraanzicht", "goals": [] },
-    "bovenaanzicht": { "label": "Bovenaanzicht", "goals": [] },
-    "zijaanzicht": { "label": "Linker- en rechterzijaanzicht", "goals": [] }
+    "vooraanzicht": { "label": "Vooraanzicht", "goals": ["lo:l4-2-4-12", "lo:l4-2-4-13"] },
+    "bovenaanzicht": { "label": "Bovenaanzicht", "goals": ["lo:l4-2-4-12", "lo:l4-2-4-13"] },
+    "zijaanzicht": { "label": "Linker- en rechterzijaanzicht", "goals": ["lo:l4-2-4-12", "lo:l4-2-4-13"] }
   },
   "errorTypes": {
     "links-rechts": "Links en rechts verwisseld",
