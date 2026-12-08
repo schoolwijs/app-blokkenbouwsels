@@ -2,8 +2,9 @@ import {
   VIEW, VIEW_KEYS, NEUTRAL_FILL, view, sideHeights, hasHiddenTower, describeHeights, pick, shuffle,
 } from './model.js';
 import {
-  LEVELS, BUILD, SKILL, errorType, answerText, expectedText, buildQ2,
+  LEVELS, LEVEL_KEYS, BUILD, SKILL, SKILLS, SKILL_KEYS, errorType, answerText, expectedText, buildQ2,
 } from './questions.js';
+import { createTracker, update, nextSkill, allMastered } from './adapt.js';
 import { BlokScene } from './scene.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -46,8 +47,9 @@ const MILESTONES = {
   'vier-aanzichten': 'Alle vier de aanzichten juist',
   'verstopte-toren': 'Een verstopte toren gevonden',
   foutloos: 'Een hele reeks zonder fouten',
-  'foutloos-moeilijk': 'Een hele reeks moeilijk zonder fouten',
+  'alles-beheerst': 'Alle aanzichten beheerst',
 };
+const SKILL_NAME = { vooraanzicht: 'vooraanzicht', bovenaanzicht: 'bovenaanzicht', zijaanzicht: 'zijaanzichten' };
 const AUTO_LOOK_MS = 900;
 
 // ---------- Schoolwijs ----------
@@ -152,13 +154,22 @@ const params = new URLSearchParams(location.search);
 // Testparameters (?niveau=, ?aantal=, ?type=) werken enkel buiten Schoolwijs.
 const testing = () => !sw || sw.context?.mode === 'standalone';
 
+// level: het beginniveau, gekozen door de leerkracht of de leerling. Daarna past
+// elke vaardigheid haar niveau aan (zie adapt.js).
 function startSeries(level, total) {
-  const lv = LEVELS[level];
   S = {
-    level, lv, total, done: 0, right: 0, hinted: 0, again: [], bag: [], lastType: null,
+    total, done: 0, right: 0, hinted: 0, again: [], bag: [], lastType: null, lastSkill: null,
+    track: createTracker(SKILLS, LEVEL_KEYS.indexOf(level), LEVEL_KEYS.length - 1),
     keysRight: new Set(), reached: new Set(), allRight: true,
   };
   ask();
+}
+
+// Een nieuwe vraag voor de volgende vaardigheid, op haar huidige niveau.
+function newQuestion() {
+  const skill = nextSkill(S.track, S.lastSkill);
+  const level = LEVEL_KEYS[S.track.skills[skill].level];
+  return { ...BUILD[nextType()](LEVELS[level], SKILL_KEYS[skill]), level };
 }
 
 function nextType() {
@@ -182,8 +193,9 @@ function takeAgain() {
 function ask() {
   clearTimeout(lookTimer);
   const due = takeAgain();
-  const q = due ? reshuffle(due.q) : BUILD[nextType()](S.lv);
+  const q = due ? reshuffle(due.q) : newQuestion();
   S.lastType = q.type;
+  S.lastSkill = SKILL[q.key];
   Q = {
     q, sel: null, checked: false, hints: 0, tried: new Set(),
     shownAt: Date.now(), retries: due ? due.retries + 1 : 0,
@@ -195,9 +207,10 @@ function render() {
   const { q } = Q;
   showPanel('question');
   showStage(q.type === 3);
+  const naam = LEVELS[q.level]?.naam ?? '';
   els.counter.textContent = S.done < S.total
-    ? `Vraag ${S.done + 1} van ${S.total} · ${S.lv.naam}`
-    : `Nog eens: een vraag die je fout had · ${S.lv.naam}`;
+    ? `Vraag ${S.done + 1} van ${S.total} · ${naam}`
+    : `Nog eens: een vraag die je fout had · ${naam}`;
   els.feedback.className = 'feedback';
   els.feedback.innerHTML = '';
   els.qFigure.innerHTML = '';
@@ -492,6 +505,14 @@ function finish(good) {
     if (S.keysRight.size === VIEW_KEYS.length) milestone('vier-aanzichten');
     if (q.hidden) milestone('verstopte-toren');
   }
+
+  // Het niveau van deze vaardigheid gaat omhoog of omlaag. De teller toont het bij de volgende vraag.
+  const skill = SKILL[q.key];
+  if (update(S.track, skill, firstTry) === 'mastered') {
+    els.feedback.insertAdjacentHTML('beforeend',
+      `<p class="ms"><span aria-hidden="true">✓</span> Je beheerst nu het ${SKILL_NAME[skill]}!</p>`);
+    if (allMastered(S.track)) milestone('alles-beheerst');
+  }
 }
 
 const moreToCome = () => S.done < S.total || S.again.length > 0;
@@ -500,10 +521,7 @@ async function next() {
   clearTimeout(lookTimer);
   if (moreToCome()) return ask();
   // einde van de reeks
-  if (S.allRight) {
-    milestone('foutloos');
-    if (S.level === 'moeilijk') milestone('foutloos-moeilijk');
-  }
+  if (S.allRight) milestone('foutloos');
   showEnd();
   await Promise.all(sent);
   // Juist na een tip telt voor de helft, net zoals Schoolwijs het telt.
@@ -538,8 +556,14 @@ function showEnd() {
   els.endTitle.textContent = part >= 0.8 ? 'Super gedaan!' : part >= 0.5 ? 'Goed gewerkt!' : 'Goed geoefend!';
   els.endScore.textContent = `Je had ${S.right} van de ${S.done} vragen meteen juist.` +
     (S.hinted ? ` Na een tip had je er nog ${S.hinted} juist.` : '');
+  const skills = SKILLS.map((s) => {
+    const st = S.track.skills[s];
+    const naam = SKILL_NAME[s][0].toUpperCase() + SKILL_NAME[s].slice(1);
+    return `<li><b>${naam}:</b> ${LEVELS[LEVEL_KEYS[st.level]].naam.toLowerCase()}${st.mastered ? ' <span class="ok">✓ beheerst</span>' : ''}</li>`;
+  }).join('');
   const ms = [...S.reached].map((id) => `<li><span aria-hidden="true">★</span> ${MILESTONES[id]}</li>`).join('');
-  els.endExtra.innerHTML = ms ? `<p>Mijlpalen in deze reeks:</p><ul class="ms-list">${ms}</ul>` : '';
+  els.endExtra.innerHTML = `<p>Je niveau nu:</p><ul class="skill-list">${skills}</ul>` +
+    (ms ? `<p>Mijlpalen in deze reeks:</p><ul class="ms-list">${ms}</ul>` : '');
 }
 
 // ---------- start ----------

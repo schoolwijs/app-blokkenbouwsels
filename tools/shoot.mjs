@@ -9,6 +9,8 @@ import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { join, extname } from 'node:path';
+import { createTracker, update } from '../src/adapt.js';
+import { LEVELS, LEVEL_KEYS, SKILLS } from '../src/questions.js';
 
 const dir = join(import.meta.dirname, '..');
 const outDir = process.argv[2] || join(dir, 'shots');
@@ -38,7 +40,8 @@ await new Promise((r) => server.listen(0, r));
 const base = `http://localhost:${server.address().port}/app/index.html`;
 
 const sizes = { chromebook: [1366, 550], digibord: [1920, 870], ipad: [768, 870], ipadliggend: [1024, 610], gsm: [390, 670] };
-const only = process.env.SIZES ? process.env.SIZES.split(',') : Object.keys(sizes);
+// SIZES=gsm,chromebook voor enkele formaten, SIZES=geen om enkel de reeksen te testen
+const only = process.env.SIZES ? process.env.SIZES.split(',').filter((n) => sizes[n]) : Object.keys(sizes);
 const browser = await chromium.launch({
   executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
@@ -232,8 +235,10 @@ async function series(settings, label) {
   const version = await page.$eval('#version', (el) => (el.hidden ? null : el.textContent));
   if (version !== 'Versie 1.2.3') errors.push(`${label}: versie ${JSON.stringify(version)}`);
   const types = [];
+  const levels = [];
   let questions = 0;
   for (; questions < 80 && !(await page.$('#end-panel:not([hidden])')); questions++) {
+    levels.push((await page.$eval('#counter', (el) => el.textContent)).split(' · ')[1]);
     const type = await answer(page, questions % 3 === 0);
     types.push(type);
     await page.waitForTimeout(80);
@@ -284,11 +289,25 @@ async function series(settings, label) {
     `fouttypes ${JSON.stringify(answers.filter((a) => !a.arg.correct).map((a) => a.arg.errorType))}, ` +
     `mijlpalen ${JSON.stringify(by('milestone').map((m) => m.arg))}, niveau-check ${answers.every((a) => a.arg.item)} `);
   check(new Set(firstRound).size === 3, `niet alle drie de types: ${firstRound.join('')}`);
+  // Adaptief niveau: speel de antwoorden opnieuw af met adapt.js. Een nieuwe vraag staat op het
+  // niveau van haar vaardigheid; een herhaalde vraag op het niveau van de eerste keer.
+  const track = createTracker(SKILLS, LEVEL_KEYS.indexOf(settings.niveau), LEVEL_KEYS.length - 1);
+  const first = {};
+  firsts.forEach(({ arg: a }, i) => {
+    const skill = a.skills[0];
+    const want = LEVELS[LEVEL_KEYS[track.skills[skill].level]].naam;
+    check(levels[i] === want || levels[i] === first[a.item],
+      `vraag ${i + 1} (${skill}) op niveau ${levels[i]}, verwacht ${want}${first[a.item] ? ` of ${first[a.item]}` : ''}`);
+    first[a.item] ??= levels[i];
+    update(track, skill, a.correct);
+  });
+  console.log(`${label}: niveaus ${levels.map((l) => l?.slice(0, 4)).join(' ')}`);
   await page.screenshot({ path: join(outDir, `${label}-end.png`) });
   await page.close();
 }
-await series({ niveau: 'moeilijk', aantal: 6 }, 'opdracht-moeilijk');
+await series({ niveau: 'moeilijk', aantal: 12 }, 'opdracht-moeilijk');
 await series({ niveau: 'gemakkelijk', aantal: 10 }, 'opdracht-gemakkelijk');
+await series({ niveau: 'gemiddeld', aantal: 20 }, 'opdracht-gemiddeld');
 
 // ---------- 3. echte SDK, buiten Schoolwijs ----------
 if (SDK_DIR) {

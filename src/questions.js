@@ -18,6 +18,8 @@ export const LEVELS = {
 };
 export const LEVEL_KEYS = Object.keys(LEVELS);
 export const SKILL = { voor: 'vooraanzicht', boven: 'bovenaanzicht', links: 'zijaanzicht', rechts: 'zijaanzicht' };
+export const SKILL_KEYS = { vooraanzicht: ['voor'], bovenaanzicht: ['boven'], zijaanzicht: ['links', 'rechts'] };
+export const SKILLS = Object.keys(SKILL_KEYS);
 
 const ATTEMPTS = 200;
 
@@ -29,10 +31,11 @@ function hiddenOk(f, key, lv) {
 
 const fallbackView = (n) => ({ theta: 0.6, phi: 1.0, per: Array.from({ length: n }, () => null) });
 
-function pickFigure(lv) {
+// keys: de aanzichten die de vraag mag vragen (die van één vaardigheid)
+function pickFigure(lv, keys) {
   let last = null;
   for (let i = 0; i < ATTEMPTS; i++) {
-    const key = pick(VIEW_KEYS);
+    const key = pick(keys);
     const f = randomFigure(lv.hoogte);
     if (!hiddenOk(f, key, lv)) continue;
     last = { f, key };
@@ -40,14 +43,14 @@ function pickFigure(lv) {
     if (cam) return { f, key, cam };
   }
   console.warn('Geen leesbare camerastand gevonden; noodstand gebruikt.');
-  return { ...(last || { f: randomFigure(lv.hoogte), key: 'boven' }), cam: null };
+  return { ...(last || { f: randomFigure(lv.hoogte), key: keys[0] }), cam: null };
 }
 
 const itemId = (type, key, f) => `a${type}-${key}-${f.join('')}`;
 
 // ---------- Oefening 1: bouwsel + gevraagd aanzicht -> kies het juiste rooster
-export function buildQ1(lv) {
-  const { f, key, cam } = pickFigure(lv);
+export function buildQ1(lv, keys = VIEW_KEYS) {
+  const { f, key, cam } = pickFigure(lv, keys);
   const answer = view(f, key);
   const picks = [];
   const push = (c) => {
@@ -71,8 +74,8 @@ export function buildQ1(lv) {
 }
 
 // ---------- Oefening 2: bouwsel + één rooster -> welk aanzicht is het?
-export function buildQ2(lv) {
-  const { f, key, cam } = pickFigure(lv);
+export function buildQ2(lv, keys = VIEW_KEYS) {
+  const { f, key, cam } = pickFigure(lv, keys);
   return {
     type: 2, f, key, given: view(f, key), color: pick(FIGURE_COLORS), cam: cam || fallbackView(1),
     item: itemId(2, key, f), hidden: hasHiddenTower(f, key),
@@ -112,10 +115,10 @@ function withoutHidden(f, key) {
   return v;
 }
 
-export function buildQ3(lv) {
+export function buildQ3(lv, keys = VIEW_KEYS) {
   let figs, why, key, given, cam, last = null;
   for (let i = 0; i < ATTEMPTS && !cam; i++) {
-    const k = pick(VIEW_KEYS);
+    const k = pick(keys);
     const f = randomFigure(lv.hoogte);
     if (!hiddenOk(f, k, lv)) continue;
     if (!chooseView([f], [k])) continue; // het juiste bouwsel moet zelf leesbaar zijn

@@ -189,7 +189,10 @@ html[data-sw-reading='dyslexia'] body { line-height: 1.6; }
 .ms { font-weight: 700; color: #7a4f00; }
 .ms span, .ms-list span { color: var(--sw-gold); }
 .ms-list { margin: 0.3rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.3rem; font-weight: 700; }
+#end-extra { display: grid; gap: 0.3rem; }
 #end-extra p { margin: 0; color: var(--sw-muted); }
+.skill-list { margin: 0 0 0.4rem; padding: 0; list-style: none; display: grid; gap: 0.15rem; }
+.skill-list .ok { color: var(--good); font-weight: 700; }
 .q-head { display: flex; align-items: center; gap: 0.8rem; }
 .question {
   flex: 1;
