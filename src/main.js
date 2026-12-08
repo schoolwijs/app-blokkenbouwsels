@@ -155,7 +155,7 @@ const testing = () => !sw || sw.context?.mode === 'standalone';
 function startSeries(level, total) {
   const lv = LEVELS[level];
   S = {
-    level, lv, total, done: 0, right: 0, again: [], bag: [], lastType: null,
+    level, lv, total, done: 0, right: 0, hinted: 0, again: [], bag: [], lastType: null,
     keysRight: new Set(), reached: new Set(), allRight: true,
   };
   ask();
@@ -184,7 +184,10 @@ function ask() {
   const due = takeAgain();
   const q = due ? reshuffle(due.q) : BUILD[nextType()](S.lv);
   S.lastType = q.type;
-  Q = { q, sel: null, checked: false, shownAt: Date.now(), retries: due ? due.retries + 1 : 0 };
+  Q = {
+    q, sel: null, checked: false, hints: 0, tried: new Set(),
+    shownAt: Date.now(), retries: due ? due.retries + 1 : 0,
+  };
   render();
 }
 
@@ -223,8 +226,9 @@ function renderQ1(q) {
   });
 }
 
+// Een keuze die al fout bleek, kan je niet opnieuw kiezen.
 function select1(i) {
-  if (Q.checked) return;
+  if (Q.checked || Q.tried.has(i)) return;
   Q.sel = i;
   $$('.tile', els.qBody).forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.i === i)));
   els.btnCheck.disabled = false;
@@ -249,11 +253,14 @@ function onArrowTap(key) {
   if (Q?.q.type === 2 && !Q.checked) select2(key);
 }
 
+const arrowStates2 = (key) =>
+  Object.fromEntries(VIEW_KEYS.map((k) => [k, k === key ? 'selected' : Q.tried.has(k) ? 'bad' : 'normal']));
+
 function select2(key) {
-  if (Q.checked) return;
+  if (Q.checked || Q.tried.has(key)) return;
   Q.sel = key;
   $$('.tile', els.qBody).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === key)));
-  mainScene.setArrowStates(Object.fromEntries(VIEW_KEYS.map((k) => [k, k === key ? 'selected' : 'normal'])));
+  mainScene.setArrowStates(arrowStates2(key));
   els.btnCheck.disabled = false;
 }
 
@@ -266,6 +273,7 @@ function renderQ3(q) {
     opt.className = 'opt';
     const pickBtn = $('.pick', opt);
     pickBtn.setAttribute('aria-pressed', 'false');
+    pickBtn.disabled = false;
     pickBtn.textContent = o.letter;
     $('.scene', opt).setAttribute('aria-label', `Blokkenbouwsel ${o.letter}`);
     optScenes[i].clickable = false;
@@ -274,7 +282,7 @@ function renderQ3(q) {
 }
 
 function selectOption(i) {
-  if (Q?.q.type !== 3 || Q.checked) return;
+  if (Q?.q.type !== 3 || Q.checked || Q.tried.has(i)) return;
   Q.sel = i;
   els.opts.forEach((opt, j) => {
     opt.classList.toggle('selected', i === j);
@@ -294,15 +302,26 @@ function lookAlong(key) {
   scenes.forEach((s) => s.flyTo(key));
 }
 
+const isRight = (q, sel) =>
+  (q.type === 1 ? q.options[sel].why === 'juist' : q.type === 2 ? sel === q.key : q.options[sel].correct);
+
+// Na een fout mag de leerling het bouwsel draaien.
+function enableOrbit(q) {
+  (q.type === 3 ? optScenes : [mainScene]).forEach((s) => s.setOrbit(true));
+  els.dragTip.hidden = false;
+}
+
 function check() {
   if (Q.sel == null || Q.checked) return;
-  Q.checked = true;
   const { q, sel } = Q;
-  let good = false;
+  const good = isRight(q, sel);
+  report(good);
+  if (!good && !Q.hints) { giveTip(); return; }
+  Q.checked = true;
+  const praise = Q.hints ? 'Nu is het juist!' : pick(PRAISE);
 
   if (q.type === 1) {
     const chosen = q.options[sel];
-    good = chosen.why === 'juist';
     $$('.tile', els.qBody).forEach((b) => {
       const o = q.options[+b.dataset.i];
       b.disabled = true;
@@ -310,7 +329,7 @@ function check() {
       else if (+b.dataset.i === sel) b.classList.add('bad');
     });
     if (good) {
-      showFeedback(true, `<p><strong>${pick(PRAISE)}</strong> Langs ${arrowName(q.key)} zie je precies deze tekening.</p>`);
+      showFeedback(true, `<p><strong>${praise}</strong> Langs ${arrowName(q.key)} zie je precies deze tekening.</p>`);
     } else {
       const why = {
         ander: () => `Dat is het ${kw(chosen.k)}: dat zie je langs ${arrowName(chosen.k)}.`,
@@ -324,7 +343,6 @@ function check() {
   }
 
   if (q.type === 2) {
-    good = sel === q.key;
     $$('.tile', els.qBody).forEach((b) => {
       b.disabled = true;
       if (b.dataset.k === q.key) b.classList.add('good');
@@ -333,7 +351,7 @@ function check() {
     mainScene.clickable = false;
     mainScene.setArrowStates(Object.fromEntries(VIEW_KEYS.map((k) => [k, k === q.key ? 'good' : k === sel ? 'bad' : 'dim'])));
     if (good) {
-      showFeedback(true, `<p><strong>${pick(PRAISE)}</strong> Dit is het ${kw(q.key)}: je kijkt langs ${arrowName(q.key)}.</p>`);
+      showFeedback(true, `<p><strong>${praise}</strong> Dit is het ${kw(q.key)}: je kijkt langs ${arrowName(q.key)}.</p>`);
     } else {
       showFeedback(false, `<div class="fb-row">${gridSVG(view(q.f, sel), q.color.vlak, 'mini')}
           <p><strong>Niet juist.</strong> Langs ${arrowName(sel)} zie je dít.</p></div>
@@ -345,14 +363,13 @@ function check() {
   if (q.type === 3) {
     const chosen = q.options[sel];
     const right = q.options.find((o) => o.correct);
-    good = chosen.correct;
     els.opts.forEach((opt, i) => {
       opt.classList.remove('selected');
       if (q.options[i].correct) opt.classList.add('good');
       else if (i === sel) opt.classList.add('bad');
     });
     if (good) {
-      showFeedback(true, `<p><strong>${pick(PRAISE)}</strong> Langs ${arrowName(q.key)} zie je bij bouwsel ${right.letter} precies deze tekening.</p>`);
+      showFeedback(true, `<p><strong>${praise}</strong> Langs ${arrowName(q.key)} zie je bij bouwsel ${right.letter} precies deze tekening.</p>`);
     } else {
       showFeedback(false, `<div class="fb-row">${gridSVG(view(chosen.f, q.key), chosen.color.vlak, 'mini')}
           <p><strong>Niet juist.</strong> Het ${kw(q.key)} van bouwsel ${chosen.letter} ziet er zo uit.</p></div>
@@ -364,12 +381,11 @@ function check() {
     });
   }
 
-  record(good);
-  // Fout: kijk automatisch mee langs de juiste pijl, en daarna mag de leerling vrij draaien.
+  finish(good);
+  // Ook na de tip fout: kijk automatisch mee langs de juiste pijl, en daarna mag de leerling vrij draaien.
   if (!good) {
     lookTimer = setTimeout(() => lookAlong(q.key), AUTO_LOOK_MS);
-    (q.type === 3 ? optScenes : [mainScene]).forEach((s) => s.setOrbit(true));
-    els.dragTip.hidden = false;
+    enableOrbit(q);
   }
 
   els.btnCheck.hidden = true;
@@ -385,12 +401,63 @@ function milestone(id) {
   els.feedback.insertAdjacentHTML('beforeend', `<p class="ms"><span aria-hidden="true">★</span> Mijlpaal: ${MILESTONES[id]}!</p>`);
 }
 
-function record(good) {
+// Eerste fout: een tip die het antwoord niet verklapt, en een tweede kans.
+// De foute keuze blijft rood en kan je niet opnieuw kiezen.
+function giveTip() {
   const { q, sel } = Q;
-  S.done += 1;
-  if (good) S.right += 1;
-  else S.allRight = false;
+  Q.hints = 1;
+  Q.tried.add(sel);
+  Q.sel = null;
+  Q.shownAt = Date.now();
+  if (q.type === 3) {
+    els.opts.forEach((opt, i) => {
+      opt.classList.remove('selected');
+      const pickBtn = $('.pick', opt);
+      pickBtn.setAttribute('aria-pressed', 'false');
+      if (i === sel) { opt.classList.add('bad'); pickBtn.disabled = true; }
+    });
+    optScenes[sel].oops();
+  } else {
+    $$('.tile', els.qBody).forEach((b) => {
+      b.setAttribute('aria-pressed', 'false');
+      if ((q.type === 1 ? +b.dataset.i : b.dataset.k) === sel) { b.classList.add('bad'); b.disabled = true; }
+    });
+    if (q.type === 2) mainScene.setArrowStates(arrowStates2(null));
+    mainScene.oops();
+  }
+  showFeedback(false, tipHtml(q, sel));
+  enableOrbit(q);
+  els.btnCheck.disabled = true;
+}
 
+function tipHtml(q, sel) {
+  const head = '<strong>Niet juist.</strong>';
+  const again = 'Probeer nog eens.';
+  if (q.type === 1) {
+    const tip = {
+      'verstopte-toren': 'Kijk ook naar de torens achteraan: een hogere toren achteraan steekt boven de voorste uit.',
+      'links-rechts': `Let op links en rechts. Stel je voor dat je zelf langs ${arrowName(q.key)} kijkt.`,
+      'ander-aanzicht': `Die tekening zie je langs een andere pijl. Kijk enkel langs ${arrowName(q.key)}.`,
+      telfout: q.key === 'boven'
+        ? 'Kijk van boven en tel per rij op welke vakjes een blokje staat.'
+        : 'Tel bij elke toren hoeveel blokjes hij hoog is, van links naar rechts.',
+    }[errorType(q, sel)];
+    return `<p>${head} ${tip}</p><p>${again}</p>`;
+  }
+  if (q.type === 2) {
+    return `<div class="fb-row">${gridSVG(view(q.f, sel), q.color.vlak, 'mini')}
+      <p>${head} Langs ${arrowName(sel)} zie je dit. ${again}</p></div>`;
+  }
+  const o = q.options[sel];
+  const extra = errorType(q, sel) === 'verstopte-toren' ? ' Vergeet de torens achteraan niet.' : '';
+  return `<div class="fb-row">${gridSVG(view(o.f, q.key), o.color.vlak, 'mini')}
+    <p>${head} Zo ziet het ${kw(q.key)} van bouwsel ${o.letter} eruit.${extra} ${again}</p></div>`;
+}
+
+// Elke poging gaat apart naar Schoolwijs. Na een tip staat er hints: 1 bij,
+// en Schoolwijs telt dat antwoord voor de helft.
+function report(good) {
+  const { q, sel } = Q;
   const input = {
     item: q.item,
     skills: [SKILL[q.key]],
@@ -399,17 +466,28 @@ function record(good) {
     expected: expectedText(q),
     ms: Date.now() - Q.shownAt,
   };
+  if (Q.hints) input.hints = Q.hints;
   if (!good) input.errorType = errorType(q, sel);
   send(sw?.evidence.answer(input));
+}
 
-  // Fout: komt één keer terug, na een drietal andere vragen.
-  if (!good && Q.retries === 0) {
+// De vraag is af: meteen juist, juist na de tip, of ook na de tip fout.
+function finish(good) {
+  const { q } = Q;
+  const firstTry = good && !Q.hints;
+  S.done += 1;
+  if (firstTry) S.right += 1;
+  else if (good) S.hinted += 1;
+  if (!firstTry) S.allRight = false;
+
+  // Niet meteen juist: komt één keer terug, na een drietal andere vragen.
+  if (!firstTry && Q.retries === 0) {
     S.again.push({ q, turn: S.done + 3, retries: Q.retries });
     S.again.sort((a, b) => a.turn - b.turn);
   }
   sw?.progress(S.done, S.done < S.total ? S.total : S.done + S.again.length);
 
-  if (good) {
+  if (firstTry) {
     S.keysRight.add(q.key);
     if (S.keysRight.size === VIEW_KEYS.length) milestone('vier-aanzichten');
     if (q.hidden) milestone('verstopte-toren');
@@ -428,7 +506,8 @@ async function next() {
   }
   showEnd();
   await Promise.all(sent);
-  send(sw?.evidence.complete({ score: S.right, max: S.done }));
+  // Juist na een tip telt voor de helft, net zoals Schoolwijs het telt.
+  send(sw?.evidence.complete({ score: S.right + S.hinted / 2, max: S.done }));
 }
 
 // ---------- begin- en eindscherm ----------
@@ -455,9 +534,10 @@ function showEnd() {
   showHero();
   els.lookBadge.hidden = true;
   els.reset.hidden = true;
-  const part = S.right / Math.max(1, S.done);
+  const part = (S.right + S.hinted / 2) / Math.max(1, S.done);
   els.endTitle.textContent = part >= 0.8 ? 'Super gedaan!' : part >= 0.5 ? 'Goed gewerkt!' : 'Goed geoefend!';
-  els.endScore.textContent = `Je had ${S.right} van de ${S.done} vragen juist.`;
+  els.endScore.textContent = `Je had ${S.right} van de ${S.done} vragen meteen juist.` +
+    (S.hinted ? ` Na een tip had je er nog ${S.hinted} juist.` : '');
   const ms = [...S.reached].map((id) => `<li><span aria-hidden="true">★</span> ${MILESTONES[id]}</li>`).join('');
   els.endExtra.innerHTML = ms ? `<p>Mijlpalen in deze reeks:</p><ul class="ms-list">${ms}</ul>` : '';
 }

@@ -86,6 +86,14 @@ async function answer(page, wrongFirst) {
   await page.click('#btn-check');
   return type;
 }
+// Na een eerste fout: tip en tweede kans (de knop Controleer blijft staan).
+const inTip = (page) => page.$eval('#btn-check', (b) => !b.hidden);
+async function secondTry(page, type, last) {
+  const sel = { 1: '.choices .tile:not(:disabled)', 2: '.choices .tile:not(:disabled)', 3: '.pick:not(:disabled)' }[type];
+  const opts = page.locator(sel);
+  await opts.nth(last ? (await opts.count()) - 1 : 0).click();
+  await page.click('#btn-check');
+}
 
 // Na een fout: slepen draait het bouwsel, 'Terug' zet het terug, pijltjestoetsen draaien ook.
 async function freeRotate(page, label, type, shot) {
@@ -136,9 +144,18 @@ for (const name of only) {
     await page.waitForTimeout(700);
     await page.screenshot({ path: join(outDir, `${name}-type${type}.png`) });
     await noScroll(page, `${name} type${type}`);
-    // zoek een fout antwoord: probeer opties tot de feedback 'bad' is
+    // probeer een fout antwoord: eerst een tip, dan een tweede poging
     await answer(page, true);
     await page.waitForTimeout(400);
+    const hadTip = await inTip(page);
+    if (hadTip) {
+      await page.screenshot({ path: join(outDir, `${name}-type${type}-tip.png`) });
+      await noScroll(page, `${name} type${type} tip`);
+      if (!(await page.$('.feedback.bad'))) errors.push(`${name} type${type}: tip zonder rode feedback`);
+      if (await page.$eval('#look-badge', (el) => !el.hidden)) errors.push(`${name} type${type}: tip verklapt het aanzicht`);
+      await secondTry(page, type, true);
+      await page.waitForTimeout(400);
+    }
     await page.screenshot({ path: join(outDir, `${name}-type${type}-check.png`) });
     await noScroll(page, `${name} type${type} na controle`);
     const bad = await page.$('.feedback.bad');
@@ -148,15 +165,16 @@ for (const name of only) {
       if (!look) errors.push(`${name} type${type}: kijkt niet automatisch mee na een fout`);
       await page.screenshot({ path: join(outDir, `${name}-type${type}-look.png`) });
       await freeRotate(page, `${name} type${type}`, type, join(outDir, `${name}-type${type}-drag.png`));
-    } else if (!(await page.$eval('#drag-tip', (el) => el.hidden))) {
-      errors.push(`${name} type${type}: draaitip zichtbaar na een juist antwoord`);
+    } else if (!hadTip && !(await page.$eval('#drag-tip', (el) => el.hidden))) {
+      errors.push(`${name} type${type}: draaitip zichtbaar na een meteen juist antwoord`);
     }
   }
   // eindscherm
   await page.goto(`${base}?niveau=gemakkelijk&aantal=5`);
   await page.waitForSelector('#q-panel:not([hidden])');
   for (let i = 0; i < 20 && !(await page.$('#end-panel:not([hidden])')); i++) {
-    await answer(page, false);
+    const type = await answer(page, false);
+    if (await inTip(page)) await secondTry(page, type, false);
     await page.click('#btn-next');
   }
   await page.waitForTimeout(600);
@@ -176,6 +194,11 @@ if (SDK_DIR) for (const name of ['chromebook', 'gsm', 'ipadliggend']) {
     await page.evaluate(() => document.documentElement.setAttribute('data-sw-reading', 'large'));
     await answer(page, true);
     await page.waitForTimeout(400);
+    if (await inTip(page)) {
+      await noScroll(page, `${name} groot type${type} tip`);
+      await secondTry(page, type, true);
+      await page.waitForTimeout(400);
+    }
     await noScroll(page, `${name} groot type${type} na controle`);
     await page.screenshot({ path: join(outDir, `groot-${name}-type${type}.png`) });
   }
@@ -211,8 +234,13 @@ async function series(settings, label) {
   const types = [];
   let questions = 0;
   for (; questions < 80 && !(await page.$('#end-panel:not([hidden])')); questions++) {
-    types.push(await answer(page, questions % 3 === 0));
+    const type = await answer(page, questions % 3 === 0);
+    types.push(type);
     await page.waitForTimeout(80);
+    if (await inTip(page)) {
+      await secondTry(page, type, questions % 2 === 0);
+      await page.waitForTimeout(80);
+    }
     await page.click('#btn-next');
   }
   await page.waitForTimeout(300);
@@ -221,13 +249,23 @@ async function series(settings, label) {
   const answers = by('answer');
   const check = (cond, msg) => { if (!cond) errors.push(`${label}: ${msg}`); };
   check(by('ready').length === 1, `ready ${by('ready').length} keer`);
-  check(answers.length === questions, `${answers.length} antwoorden voor ${questions} vragen`);
+  const firsts = answers.filter((a) => !a.arg.hints);
+  check(firsts.length === questions, `${firsts.length} eerste pogingen voor ${questions} vragen`);
+  // een poging na een tip volgt altijd op een foute eerste poging voor dezelfde vraag
+  answers.forEach((a, i) => {
+    if (a.arg.hints === undefined) return;
+    const prev = answers[i - 1]?.arg;
+    check(a.arg.hints === 1 && prev && prev.item === a.arg.item && prev.correct === false && !prev.hints,
+      `poging na tip zonder foute eerste poging: ${JSON.stringify(a.arg)}`);
+  });
   check(by('complete').length === 1, `complete ${by('complete').length} keer`);
   check(calls[calls.length - 1].name === 'complete', 'complete is niet de laatste oproep');
-  const right = answers.filter((a) => a.arg.correct).length;
+  const right = firsts.filter((a) => a.arg.correct).length;
+  const hinted = answers.filter((a) => a.arg.hints && a.arg.correct).length;
   const c = by('complete')[0]?.arg;
-  check(c && c.score === right && c.max === answers.length, `complete ${JSON.stringify(c)} terwijl ${right}/${answers.length} juist`);
-  check(answers.length >= settings.aantal, `minder vragen (${answers.length}) dan ingesteld (${settings.aantal})`);
+  check(c && c.score === right + hinted / 2 && c.max === questions,
+    `complete ${JSON.stringify(c)} terwijl ${right} meteen juist en ${hinted} na een tip, van ${questions}`);
+  check(questions >= settings.aantal, `minder vragen (${questions}) dan ingesteld (${settings.aantal})`);
   for (const { arg: a } of answers) {
     check(typeof a.correct === 'boolean' && a.score === undefined, `correct/score fout: ${JSON.stringify(a)}`);
     check(a.item && a.item.length <= 64, `item ${a.item}`);
@@ -239,10 +277,10 @@ async function series(settings, label) {
   }
   for (const m of by('milestone')) check(manifest.milestones[m.arg], `onbekende mijlpaal ${m.arg}`);
   const prog = by('progress');
-  check(prog.length === answers.length && prog.every((p) => p.arg.done <= p.arg.total), `progress ${JSON.stringify(prog.map((p) => p.arg))}`);
+  check(prog.length === questions && prog.every((p) => p.arg.done <= p.arg.total), `progress ${JSON.stringify(prog.map((p) => p.arg))}`);
   // types wisselen af: nooit twee keer na elkaar hetzelfde nieuwe type (herhalingen tellen niet)
   const firstRound = types.slice(0, settings.aantal);
-  console.log(`${label}: ${answers.length} vragen, ${right} juist, types ${types.join('')}, ` +
+  console.log(`${label}: ${questions} vragen, ${right} meteen juist, ${hinted} na een tip, types ${types.join('')}, ` +
     `fouttypes ${JSON.stringify(answers.filter((a) => !a.arg.correct).map((a) => a.arg.errorType))}, ` +
     `mijlpalen ${JSON.stringify(by('milestone').map((m) => m.arg))}, niveau-check ${answers.every((a) => a.arg.item)} `);
   check(new Set(firstRound).size === 3, `niet alle drie de types: ${firstRound.join('')}`);
