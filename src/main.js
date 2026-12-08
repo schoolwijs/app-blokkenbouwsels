@@ -318,7 +318,7 @@ function check() {
         verstopt: () => 'In die tekening ontbreekt de hogere toren die achteraan staat.',
         blokje: () => (q.key === 'boven' ? 'In die tekening is één vakje anders.' : 'Tel nog eens: in die tekening is één toren te hoog of te laag.'),
       }[chosen.why]();
-      showFeedback(false, `<p><strong>Oei, bijna!</strong> ${why}</p><p>${howToLook(q.f, q.key)}</p>`);
+      showFeedback(false, `<p><strong>Niet juist.</strong> ${why}</p><p>${howToLook(q.f, q.key)}</p>`);
     }
     good ? mainScene.celebrate() : mainScene.oops();
   }
@@ -336,7 +336,7 @@ function check() {
       showFeedback(true, `<p><strong>${pick(PRAISE)}</strong> Dit is het ${kw(q.key)}: je kijkt langs ${arrowName(q.key)}.</p>`);
     } else {
       showFeedback(false, `<div class="fb-row">${gridSVG(view(q.f, sel), q.color.vlak, 'mini')}
-          <p><strong>Oei!</strong> Langs ${arrowName(sel)} zie je dít.</p></div>
+          <p><strong>Niet juist.</strong> Langs ${arrowName(sel)} zie je dít.</p></div>
         <p>Het is het ${kw(q.key)}. ${howToLook(q.f, q.key)}</p>`);
     }
     good ? mainScene.celebrate() : mainScene.oops();
@@ -355,7 +355,7 @@ function check() {
       showFeedback(true, `<p><strong>${pick(PRAISE)}</strong> Langs ${arrowName(q.key)} zie je bij bouwsel ${right.letter} precies deze tekening.</p>`);
     } else {
       showFeedback(false, `<div class="fb-row">${gridSVG(view(chosen.f, q.key), chosen.color.vlak, 'mini')}
-          <p><strong>Oei!</strong> Het ${kw(q.key)} van bouwsel ${chosen.letter} ziet er zo uit.</p></div>
+          <p><strong>Niet juist.</strong> Het ${kw(q.key)} van bouwsel ${chosen.letter} ziet er zo uit.</p></div>
         <p>Bouwsel ${right.letter} past wel. ${howToLook(right.f, q.key)}</p>`);
     }
     q.options.forEach((o, i) => {
