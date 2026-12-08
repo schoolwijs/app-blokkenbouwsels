@@ -40,5 +40,5 @@
     },
     "aantal": { "type": "integer", "label": "Aantal oefeningen", "min": 5, "max": 30, "default": 10 }
   },
-  "source": { "repo": "https://github.com/schoolwijs/app-blokkenbouwsels" }
+  "source": { "repo": "https://github.com/schoolwijs/app-l4-wiskunde-blokkenbouwsels" }
 }
