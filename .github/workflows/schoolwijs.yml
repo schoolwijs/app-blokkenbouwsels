@@ -19,3 +19,18 @@ jobs:
           name: blokkenbouwsels
           path: dist
           if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: zip
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: blokkenbouwsels
+          path: blokkenbouwsels
+      - run: cd blokkenbouwsels && zip -r ../blokkenbouwsels.zip .
+      - run: gh release create "$GITHUB_REF_NAME" blokkenbouwsels.zip --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
