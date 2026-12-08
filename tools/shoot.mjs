@@ -209,11 +209,14 @@ if (SDK_DIR) for (const name of ['chromebook', 'gsm', 'ipadliggend']) {
 }
 
 // ---------- 2. reeks met een nagebootste Schoolwijs-opdracht ----------
-async function series(settings, label) {
+// store: de bewaarde gegevens van de leerling (sw.storage), om een volgende sessie na te bootsen.
+async function series(settings, label, store = {}) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 550 } });
   watch(page, label);
-  await page.addInitScript((settings) => {
+  await page.addInitScript(([settings, store]) => {
     window.__calls = [];
+    window.__store = store;
+    const copy = (v) => JSON.parse(JSON.stringify(v));
     const log = (name, arg) => { window.__calls.push({ name, arg: arg === undefined ? null : JSON.parse(JSON.stringify(arg)) }); };
     const sess = {
       context: {
@@ -227,9 +230,15 @@ async function series(settings, label) {
         milestone: async (id) => { log('milestone', id); return { reward: { xp: 0 }, first: true }; },
         complete: async (c) => { log('complete', c); return { reward: { xp: 0 } }; },
       },
+      storage: {
+        get: async (k) => (k in window.__store ? copy(window.__store[k]) : null),
+        set: async (k, v) => { window.__store[k] = copy(v); },
+        remove: async (k) => { delete window.__store[k]; },
+        keys: async () => Object.keys(window.__store),
+      },
     };
     Object.defineProperty(window, 'Schoolwijs', { value: { connect: async () => sess }, configurable: false });
-  }, settings);
+  }, [settings, store]);
   await page.goto(base);
   await page.waitForSelector('#q-panel:not([hidden])', { timeout: 5000 });
   const version = await page.$eval('#version', (el) => (el.hidden ? null : el.textContent));
@@ -292,7 +301,8 @@ async function series(settings, label) {
   // Adaptief niveau: speel de antwoorden opnieuw af met adapt.js. Een nieuwe vraag staat op het
   // niveau van haar vaardigheid; een herhaalde vraag op het niveau van de eerste keer.
   const track = createTracker(SKILLS, LEVEL_KEYS.indexOf(settings.niveau), LEVEL_KEYS.length - 1);
-  const first = {};
+  // ook een vraag van vorige keer komt terug op haar eigen niveau
+  const first = Object.fromEntries((store.herhaal || []).map((q) => [q.item, LEVELS[q.level].naam]));
   firsts.forEach(({ arg: a }, i) => {
     const skill = a.skills[0];
     const want = LEVELS[LEVEL_KEYS[track.skills[skill].level]].naam;
@@ -302,12 +312,37 @@ async function series(settings, label) {
     update(track, skill, a.correct);
   });
   console.log(`${label}: niveaus ${levels.map((l) => l?.slice(0, 4)).join(' ')}`);
+  // Bewaard voor de volgende keer: elke vraag die niet meteen juist was (hoogstens 8).
+  const after = await page.evaluate(() => window.__store);
+  const kept = (after.herhaal || []).map((q) => q.item);
+  const missed = [...new Set(firsts.filter((a) => !a.arg.correct).map((a) => a.arg.item))];
+  check(kept.length <= 8, `${kept.length} vragen bewaard`);
+  check(missed.slice(-8).every((it) => kept.includes(it)) || missed.length > 8, `foute vragen niet bewaard: ${missed.filter((it) => !kept.includes(it))}`);
+  const before = (store.herhaal || []).map((q) => q.item);
+  check(kept.every((it) => missed.includes(it) || before.includes(it)), `onbekende vraag bewaard`);
   await page.screenshot({ path: join(outDir, `${label}-end.png`) });
   await page.close();
+  return { store: after, firsts };
 }
 await series({ niveau: 'moeilijk', aantal: 12 }, 'opdracht-moeilijk');
 await series({ niveau: 'gemakkelijk', aantal: 10 }, 'opdracht-gemakkelijk');
-await series({ niveau: 'gemiddeld', aantal: 20 }, 'opdracht-gemiddeld');
+const s1 = await series({ niveau: 'gemiddeld', aantal: 20 }, 'opdracht-gemiddeld');
+// een volgende sessie: de bewaarde vragen komen terug, en wat meteen juist is, verdwijnt uit de lijst
+{
+  const stored = (s1.store.herhaal || []).map((q) => q.item);
+  const s2 = await series({ niveau: 'gemiddeld', aantal: 10 }, 'opdracht-volgende-keer', s1.store);
+  const asked = s2.firsts.map((a) => a.arg.item);
+  const back = stored.filter((it) => asked.includes(it));
+  if (stored.length && back.length !== Math.min(stored.length, Math.ceil(10 / 3))) {
+    errors.push(`volgende keer: ${back.length} van ${stored.length} bewaarde vragen teruggekomen`);
+  }
+  const kept = (s2.store.herhaal || []).map((q) => q.item);
+  for (const it of back) {
+    const tries = s2.firsts.filter((a) => a.arg.item === it);
+    if (tries[0].arg.correct && kept.includes(it)) errors.push(`volgende keer: ${it} meteen juist maar nog bewaard`);
+  }
+  console.log(`volgende keer: ${stored.length} bewaard, ${back.length} teruggekomen, nu ${kept.length} bewaard`);
+}
 
 // ---------- 3. echte SDK, buiten Schoolwijs ----------
 if (SDK_DIR) {

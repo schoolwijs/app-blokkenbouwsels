@@ -10,6 +10,7 @@
   "subjects": ["wiskunde"],
   "duration": "10 min",
   "modes": ["learner", "classroom"],
+  "uses": ["storage"],
   "skills": {
     "vooraanzicht": { "label": "Vooraanzicht", "goals": ["lo:l4-2-4-12", "lo:l4-2-4-13"] },
     "bovenaanzicht": { "label": "Bovenaanzicht", "goals": ["lo:l4-2-4-12", "lo:l4-2-4-13"] },

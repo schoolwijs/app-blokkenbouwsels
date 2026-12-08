@@ -58,6 +58,42 @@ const sent = [];
 // Een fout in de SDK mag de oefening niet stoppen.
 const send = (call) => { if (call) sent.push(call.catch((e) => console.warn(e?.message || e))); };
 
+// ---------- onthouden tot de volgende keer (sw.storage) ----------
+// Vragen die de leerling niet meteen juist had, komen in een volgende sessie terug.
+// Zo'n vraag verdwijnt uit de lijst zodra de leerling ze in een latere sessie meteen juist heeft.
+const REVIEW_KEY = 'herhaal';
+const REVIEW_MAX = 8;
+let review = [];
+
+const validQuestion = (q) => !!q && [1, 2, 3].includes(q.type) && VIEW_KEYS.includes(q.key) &&
+  typeof q.item === 'string' && !!LEVELS[q.level] && Array.isArray(q.cam?.per) &&
+  (q.type === 2 ? Array.isArray(q.f) && typeof q.given === 'string' : Array.isArray(q.options) && q.options.length === 3);
+
+async function loadStored() {
+  if (!sw?.storage) return;
+  try {
+    const list = await sw.storage.get(REVIEW_KEY);
+    review = Array.isArray(list) ? list.filter(validQuestion).slice(-REVIEW_MAX) : [];
+  } catch (e) {
+    console.warn(e?.message || e);
+  }
+}
+
+function saveReview() {
+  if (sw?.storage) send(sw.storage.set(REVIEW_KEY, review));
+}
+
+function remember(q) {
+  review = [...review.filter((r) => r.item !== q.item), q].slice(-REVIEW_MAX);
+  saveReview();
+}
+
+function forget(q) {
+  const before = review.length;
+  review = review.filter((r) => r.item !== q.item);
+  if (review.length !== before) saveReview();
+}
+
 // ---------- tekenhulpjes ----------
 function gridSVG(g, fill, cls = '') {
   const s = 30, pad = 5, W = s * 3 + pad * 2;
@@ -162,6 +198,8 @@ function startSeries(level, total) {
     track: createTracker(SKILLS, LEVEL_KEYS.indexOf(level), LEVEL_KEYS.length - 1),
     keysRight: new Set(), reached: new Set(), allRight: true,
   };
+  // Vragen van vorige keer: na de eerste nieuwe vraag, en dan telkens na twee nieuwe.
+  review.slice(-Math.ceil(total / 3)).forEach((q, i) => S.again.push({ q, turn: 1 + 3 * i, retries: 0, stored: true }));
   ask();
 }
 
@@ -198,7 +236,7 @@ function ask() {
   S.lastSkill = SKILL[q.key];
   Q = {
     q, sel: null, checked: false, hints: 0, tried: new Set(),
-    shownAt: Date.now(), retries: due ? due.retries + 1 : 0,
+    shownAt: Date.now(), retries: due ? due.retries + 1 : 0, stored: !!due?.stored,
   };
   render();
 }
@@ -493,11 +531,13 @@ function finish(good) {
   else if (good) S.hinted += 1;
   if (!firstTry) S.allRight = false;
 
-  // Niet meteen juist: komt één keer terug, na een drietal andere vragen.
+  // Niet meteen juist: komt één keer terug, na een drietal andere vragen, en ook de volgende keer.
   if (!firstTry && Q.retries === 0) {
     S.again.push({ q, turn: S.done + 3, retries: Q.retries });
     S.again.sort((a, b) => a.turn - b.turn);
   }
+  if (!firstTry) remember(q);
+  else if (Q.stored) forget(q);
   sw?.progress(S.done, S.done < S.total ? S.total : S.done + S.again.length);
 
   if (firstTry) {
@@ -595,6 +635,7 @@ async function boot() {
   total = Math.max(5, Math.min(30, Math.round(+settings.aantal || 10)));
   if (testing()) total = Math.max(5, Math.min(30, +params.get('aantal') || total));
   if (!initScenes()) { sw?.ready(); return; }
+  await loadStored();
 
   const forcedLevel = testing() && LEVELS[params.get('niveau')] ? params.get('niveau') : null;
   if (ctx?.assignment) {
