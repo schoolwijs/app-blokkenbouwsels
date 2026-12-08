@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "blokkenbouwsels",
+  "title": "Blokkenbouwsels",
+  "summary": "Bekijk vrolijke blokkenbouwsels in 3D en zoek het vooraanzicht, bovenaanzicht en de zijaanzichten.",
+  "description": "Drie soorten oefeningen wisselen elkaar af: kies het juiste aanzicht bij een bouwsel, zeg welk aanzicht een tekening is, en zoek het bouwsel bij een aanzicht. De app past zich aan: elke vaardigheid (vooraanzicht, bovenaanzicht, zijaanzichten) heeft een eigen niveau, dat stijgt na juiste antwoorden en daalt na fouten. Gemakkelijk: torens tot 2 hoog. Gemiddeld: tot 3 hoog. Moeilijk: tot 3 hoog, met verstopte torens. Bij een fout krijgt de leerling eerst een tip en een tweede kans; daarna kijkt de camera mee langs de juiste pijl.",
+  "cover": "cover.svg",
+  "languages": ["nl"],
+  "grades": ["4", "5"],
+  "subjects": ["wiskunde"],
+  "duration": "10 min",
+  "modes": ["learner", "classroom"],
+  "uses": ["storage"],
+  "skills": {
+    "vooraanzicht": { "label": "Vooraanzicht", "goals": ["lo:l4-2-4-12", "lo:l4-2-4-13"] },
+    "bovenaanzicht": { "label": "Bovenaanzicht", "goals": ["lo:l4-2-4-12", "lo:l4-2-4-13"] },
+    "zijaanzicht": { "label": "Linker- en rechterzijaanzicht", "goals": ["lo:l4-2-4-12", "lo:l4-2-4-13"] }
+  },
+  "errorTypes": {
+    "links-rechts": "Links en rechts verwisseld",
+    "ander-aanzicht": "Een ander aanzicht gekozen",
+    "verstopte-toren": "Hogere toren achteraan vergeten",
+    "telfout": "Een toren of vakje verkeerd geteld"
+  },
+  "milestones": {
+    "vier-aanzichten": "Alle vier de aanzichten juist",
+    "verstopte-toren": "Een verstopte toren gevonden",
+    "foutloos": "Een hele reeks zonder fouten",
+    "alles-beheerst": "Alle aanzichten beheerst"
+  },
+  "settings": {
+    "niveau": {
+      "type": "choice",
+      "label": "Beginniveau",
+      "options": [
+        { "value": "gemakkelijk", "label": "Gemakkelijk: torens tot 2 hoog" },
+        { "value": "gemiddeld", "label": "Gemiddeld: torens tot 3 hoog" },
+        { "value": "moeilijk", "label": "Moeilijk: tot 3 hoog, met verstopte torens" }
+      ],
+      "default": "gemakkelijk"
+    },
+    "aantal": { "type": "integer", "label": "Aantal oefeningen", "min": 5, "max": 30, "default": 10 }
+  },
+  "source": { "repo": "https://github.com/schoolwijs/app-blokkenbouwsels" }
+}

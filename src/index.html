@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blokkenbouwsels</title>
+<link rel="stylesheet" href="/_sdk/v1/theme.css">
+<style>/*CSS*/</style>
+<script src="/_sdk/v1.js"></script>
+</head>
+<body>
+<main class="app">
+  <div class="play">
+    <section class="stage" aria-label="Blokkenbouwsel in 3D">
+      <div class="stage-main">
+        <div class="scene" id="scene-main" role="img" aria-label="Blokkenbouwsel in 3D met pijlen voor de aanzichten"></div>
+      </div>
+      <div class="stage-options" hidden>
+        <div class="opt" data-i="0"><div class="scene" role="img" aria-label="Blokkenbouwsel A"></div><button class="pick" type="button" aria-pressed="false">A</button></div>
+        <div class="opt" data-i="1"><div class="scene" role="img" aria-label="Blokkenbouwsel B"></div><button class="pick" type="button" aria-pressed="false">B</button></div>
+        <div class="opt" data-i="2"><div class="scene" role="img" aria-label="Blokkenbouwsel C"></div><button class="pick" type="button" aria-pressed="false">C</button></div>
+      </div>
+      <p class="look-badge" id="look-badge" hidden></p>
+      <button class="tool" id="reset-view" type="button" hidden aria-label="Terug naar de tekening">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M4 3.5V8h4.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Terug</span>
+      </button>
+      <p class="version" id="version" hidden></p>
+    </section>
+
+    <section class="panel start" id="start-panel" hidden>
+      <h1 class="title">Blokkenbouwsels</h1>
+      <p class="lead">Kijk van voor, van boven, van links en van rechts. Wat zie je?</p>
+      <div class="levels" role="group" aria-label="Kies je niveau">
+        <button class="level" type="button" data-level="gemakkelijk">
+          <span class="dots" aria-hidden="true"><i></i></span>
+          <span><b>Gemakkelijk</b><small>Torens tot 2 blokjes hoog</small></span>
+        </button>
+        <button class="level" type="button" data-level="gemiddeld">
+          <span class="dots" aria-hidden="true"><i></i><i></i></span>
+          <span><b>Gemiddeld</b><small>Torens tot 3 blokjes hoog</small></span>
+        </button>
+        <button class="level" type="button" data-level="moeilijk">
+          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span><b>Moeilijk</b><small>Met verstopte torens</small></span>
+        </button>
+      </div>
+    </section>
+
+    <section class="panel" id="q-panel" hidden>
+      <div class="q-top">
+        <p class="counter" id="counter"></p>
+        <button class="read-aloud" id="read-aloud" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+          <span>Lees voor</span>
+        </button>
+      </div>
+      <div class="q-head">
+        <h1 class="question" id="q-text"></h1>
+        <div class="q-figure" id="q-figure"></div>
+      </div>
+      <div class="q-body" id="q-body"></div>
+      <div class="feedback" id="feedback" role="status" aria-live="polite"></div>
+      <div class="actions">
+        <p class="drag-tip" id="drag-tip" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 12c0 2.3-3.8 4.2-8.5 4.2S3.5 14.3 3.5 12 7.3 7.8 12 7.8c1.7 0 3.3.2 4.6.7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M14.6 6.1l2.3 2.5-3 1.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Sleep om te draaien</span>
+        </p>
+        <button class="sw-button" id="btn-check" type="button" disabled>Controleer</button>
+        <button class="sw-button" id="btn-next" type="button" hidden>Volgende ›</button>
+      </div>
+    </section>
+
+    <section class="panel end" id="end-panel" hidden>
+      <h1 class="title" id="end-title">Goed gewerkt!</h1>
+      <p class="lead" id="end-score"></p>
+      <div id="end-extra"></div>
+    </section>
+  </div>
+</main>
+<script>/*JS*/</script>
+</body>
+</html>
